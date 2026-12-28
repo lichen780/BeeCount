@@ -51,6 +51,27 @@ class PaymentDraft {
   }
 }
 
+/// 付款页监听支持的单个 App 及其开关状态。
+class PaymentWatchedApp {
+  const PaymentWatchedApp({
+    required this.packageName,
+    required this.label,
+    required this.enabled,
+  });
+
+  final String packageName;
+  final String label;
+  final bool enabled;
+
+  factory PaymentWatchedApp.fromJson(Map<String, dynamic> json) {
+    return PaymentWatchedApp(
+      packageName: (json['packageName'] ?? '').toString(),
+      label: (json['label'] ?? '').toString(),
+      enabled: json['enabled'] == true,
+    );
+  }
+}
+
 /// 原生底部快记面板「保存账单」直接写入数据库后记录的一条事件。
 /// 回到 App 时取回，用于刷新首页/统计并提示用户。
 class NativeSavedBill {
@@ -177,19 +198,43 @@ class PaymentWatchService {
     }
   }
 
-  /// 当前监听的应用列表（用于设置页展示）。
-  Future<List<String>> watchedAppLabels() async {
+  /// 当前支持监听的 App 列表及各自开关状态（用于设置页自定义）。
+  Future<List<PaymentWatchedApp>> watchedApps() async {
     if (!supported) return const [];
     try {
       final raw = await _channel.invokeMethod<List<dynamic>>('getWatchedApps');
-      return (raw ?? const [])
-          .whereType<Map>()
-          .map((e) => (e['label'] ?? '').toString())
-          .where((e) => e.isNotEmpty)
-          .toList();
+      return _parseWatchedApps(raw);
     } catch (_) {
       return const [];
     }
+  }
+
+  /// 开关某个 App 的付款页识别；至少保留一个 App。
+  /// 返回更新后的完整列表；操作被拒绝或失败时返回 null。
+  Future<List<PaymentWatchedApp>?> setWatchedApp(
+    String packageName,
+    bool enabled,
+  ) async {
+    if (!supported) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'setWatchedApp',
+        {'packageName': packageName, 'enabled': enabled},
+      );
+      if (res == null || res['ok'] != true) return null;
+      return _parseWatchedApps(res['apps']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<PaymentWatchedApp> _parseWatchedApps(Object? raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => PaymentWatchedApp.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.packageName.isNotEmpty && e.label.isNotEmpty)
+        .toList();
   }
 
   // ---- 调试模式：原生侧悬浮日志窗 + 设置页查看/复制/分享识别日志 ----

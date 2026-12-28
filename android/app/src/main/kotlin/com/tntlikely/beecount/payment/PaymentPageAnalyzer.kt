@@ -86,6 +86,7 @@ object PaymentPageAnalyzer {
 
     private val MERCHANT_TO_PATTERN = Regex("""向(.{1,20}?)(?:付款|转账|支付)""")
     private val MERCHANT_TRANSFER_PATTERN = Regex("""(?:转账给|付款给)(.{1,12})""")
+    private val MERCHANT_PRICE_SUFFIX = Regex("""^(.{2,40}?)\s*[¥￥]\s*[0-9]""")
     private val TRADE_NO_VALUE = Regex("""^[0-9A-Za-z_-]{8,40}$""")
 
     private val WHITESPACE = Regex("""\s+""")
@@ -376,16 +377,40 @@ object PaymentPageAnalyzer {
                 cleanMerchant(raw, rules)?.let { return it }
             }
         }
-        // 4) 兜底：金额下方（再不行标记下方）的第一段可信文本
+        // 3.5) OCR 把左侧商户名和右侧原价排在同一行：「零食有鸣（xx店） ¥5.00」
+        for (line in lines) {
+            val m = MERCHANT_PRICE_SUFFIX.find(line.trim()) ?: continue
+            cleanMerchant(m.groupValues[1], rules)?.let { return it }
+        }
+        // 4) 兜底：金额下方（再不行标记下方）的第一段可信文本，跳过带数字的奖励/能量等行；
+        //    优先带「店/公司/超市…」等商户特征的名称，避免把「获得森林能量」当成商户。
+        var fallbackBest: String? = null
+        var fallbackScore = -1
         for (anchor in intArrayOf(amountIndex, markerIndex)) {
             var checked = 0
             for (i in anchor + 1 until lines.size) {
-                if (checked >= 4) break
+                if (checked >= 6) break
                 checked++
-                cleanMerchant(lines[i], rules)?.let { return it }
+                val raw = lines[i]
+                if (raw.any { it.isDigit() }) continue
+                val candidate = cleanMerchant(raw, rules) ?: continue
+                val score = merchantNameScore(candidate)
+                if (score >= 3) return candidate
+                if (score > fallbackScore) {
+                    fallbackBest = candidate
+                    fallbackScore = score
+                }
             }
+            if (fallbackBest != null) break
         }
-        return null
+        return fallbackBest
+    }
+
+    private fun merchantNameScore(name: String): Int {
+        var score = if (name.length >= 4) 1 else 0
+        val strong = listOf("店", "公司", "超市", "商场", "餐厅", "饭店", "餐饮", "药房", "药店", "医院", "学校", "银行", "营业厅")
+        if (strong.any { name.contains(it) }) score += 3
+        return score
     }
 
     /** OCR 把「交易单号」和号码识别成两行时，从标签的下一行取号码。 */

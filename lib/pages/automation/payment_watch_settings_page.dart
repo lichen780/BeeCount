@@ -23,7 +23,8 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
   bool _loading = true;
   bool _enabled = false;
   bool _connected = false;
-  List<String> _apps = const [];
+  List<PaymentWatchedApp> _apps = const [];
+  final Set<String> _updatingApps = {};
 
   bool _debugEnabled = false;
   List<String> _debugLogs = const [];
@@ -66,7 +67,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     final service = PaymentWatchService.instance;
     final enabled = await service.isEnabled();
     final connected = await service.isServiceConnected();
-    final apps = await service.watchedAppLabels();
+    final apps = await service.watchedApps();
     final debugEnabled = await service.isDebugEnabled();
     final debugLogs = await service.debugLogs();
     final batteryIgnored = await service.isIgnoringBatteryOptimizations();
@@ -283,6 +284,26 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     _showSnack(ok
         ? (zh ? '已恢复默认地址并更新云端规则' : 'Default URL restored and rules updated')
         : (zh ? '已恢复默认地址，但云端规则更新失败' : 'Default URL restored, update failed: $msg'));
+  }
+
+  Future<void> _onToggleApp(PaymentWatchedApp app, bool enabled) async {
+    if (_updatingApps.contains(app.packageName)) return;
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    if (!enabled && _apps.where((a) => a.enabled).length <= 1) {
+      _showSnack(zh ? '至少保留一个识别应用' : 'Keep at least one watched app');
+      return;
+    }
+    setState(() => _updatingApps.add(app.packageName));
+    final updated = await PaymentWatchService.instance
+        .setWatchedApp(app.packageName, enabled);
+    if (!mounted) return;
+    setState(() {
+      _updatingApps.remove(app.packageName);
+      if (updated != null) _apps = updated;
+    });
+    if (updated == null) {
+      _showSnack(zh ? '保存失败，请重试' : 'Failed to save, please retry');
+    }
   }
 
   Widget _buildCloudRulesCard(ThemeData theme, ColorScheme scheme, bool zh) {
@@ -585,12 +606,30 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                       t('识别的应用', 'Watched apps'),
                       style: theme.textTheme.titleSmall,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 4),
+                    Text(
+                      t(
+                        '点击应用可开关识别，至少保留一个；修改后立即生效。',
+                        'Tap an app to toggle detection; keep at least one. Changes apply immediately.',
+                      ),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final app in _apps) Chip(label: Text(app)),
+                        for (final app in _apps)
+                          FilterChip(
+                            label: Text(app.label),
+                            selected: app.enabled,
+                            showCheckmark: true,
+                            selectedColor: scheme.primaryContainer,
+                            checkmarkColor: scheme.onPrimaryContainer,
+                            onSelected: _updatingApps.contains(app.packageName)
+                                ? null
+                                : (selected) => _onToggleApp(app, selected),
+                          ),
                       ],
                     ),
                   ],
@@ -610,7 +649,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                   title: Text(t('调试模式', 'Debug mode')),
                   subtitle: Text(
                     t(
-                      '开启后，屏幕下方会出现一个实时日志小窗，显示无障碍读到的页面文字（或微信的 OCR 识别文字）和识别结果。'
+                      '开启后，屏幕下方会出现一个实时日志小窗，显示无障碍读到的页面文字（或微信/支付宝的 OCR 识别文字）和识别结果。'
                       '遇到“不弹窗 / 识别错金额或商户”时开启，复现一次付款后把日志发给开发者即可定位修复。',
                       'When on, a live log window appears at the bottom of the screen showing the page '
                       'text read by accessibility and the detection result. Turn it on when a payment '
@@ -738,7 +777,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                       '• 历史订单详情里的“交易成功”也可能被识别，若不想被打扰可点“忽略”，或在日志中反馈给开发者收紧规则。\n'
                       '• 同一笔付款 90 秒内只弹一次；点“忽略”/关闭或 2 分钟不操作后，10 分钟内不再打扰。\n'
                       '• Android 13 及以上从 APK 安装时，若无障碍开关是灰色的，请到 应用信息 → 右上角菜单 → 允许受限设置。\n'
-                      '• 只在本机读取当前页面文字；微信会在本机截屏一次并用本地 OCR 识别（不保存截图），不模拟点击。仅「云端识别规则」会发起 GET 请求下载规则 JSON，页面文字和截图不会上传。',
+                      '• 只在本机读取当前页面文字；微信直接截屏一次并用本地 OCR 识别，支付宝在节点读不到或未命中时自动截屏 OCR 兜底（不保存截图），不模拟点击。仅「云端识别规则」会发起 GET 请求下载规则 JSON，页面文字和截图不会上传。',
                       '• Only payment-success pages trigger the card; failed / pending / income / refund pages are ignored.\n'
                       '• The same payment pops up once per 90 seconds; “Ignore” or no action for 20 seconds silences it for 10 minutes.\n'
                       '• On Android 13+, if the accessibility toggle is greyed out for a sideloaded APK, allow restricted settings in App info → ⋮.\n'

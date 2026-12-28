@@ -1,8 +1,10 @@
 package com.tntlikely.beecount.payment
 
 /**
- * 付款页监听白名单：只有这些包名的事件才会被处理，其余 App 的事件直接丢弃。
+ * 付款页监听支持的 App 列表。
  *
+ * 默认全部启用，用户可在设置页「识别的应用」里逐项开关；
+ * 选中结果保存在 [PaymentWatchStore] 的本地 SharedPreferences 中。
  * 新增 App 只需要在这里加一行（同时按需在
  * res/xml/payment_watch_accessibility.xml 的 packageNames 里补上包名）。
  */
@@ -22,14 +24,14 @@ object PaymentWatchApps {
         WatchedApp("com.jingdong.app.mall", "京东"),
         WatchedApp("com.xunmeng.pinduoduo", "拼多多"),
         WatchedApp("com.sankuai.meituan", "美团"),
-        WatchedApp("com.smile.gifmaker", "快手"),
-        WatchedApp("com.xingin.xhs", "小红书"),
         WatchedApp("com.unionpay", "云闪付"),
-        WatchedApp("com.tencent.mobileqq", "QQ"),
         WatchedApp("com.sdu.didi.psnger", "滴滴出行"),
     )
 
     private val byPackage: Map<String, WatchedApp> = ALL.associateBy { it.packageName }
+
+    /** 全部支持包的默认集合；未自定义时监听这些 App。 */
+    val defaultPackages: Set<String> = ALL.map { it.packageName }.toSet()
 
     val packageNames: Array<String> = ALL.map { it.packageName }.toTypedArray()
 

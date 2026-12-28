@@ -271,10 +271,32 @@ class MainActivity: FlutterFragmentActivity() {
                 // 原地快记面板已直接写入数据库的账单事件（JSON 数组字符串），取走即清空
                 "consumeNativeSaved" ->
                     result.success(PaymentWatchStore.consumeNativeSaved(this))
-                "getWatchedApps" ->
+                "getWatchedApps" -> {
+                    val selected = PaymentWatchStore.watchedPackages(this)
                     result.success(PaymentWatchApps.ALL.map {
-                        mapOf("packageName" to it.packageName, "label" to it.label)
+                        mapOf(
+                            "packageName" to it.packageName,
+                            "label" to it.label,
+                            "enabled" to selected.contains(it.packageName),
+                        )
                     })
+                }
+                "setWatchedApp" -> {
+                    val pkg = call.argument<String>("packageName")?.trim().orEmpty()
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    val ok = pkg.isNotEmpty() && PaymentWatchStore.setAppWatched(this, pkg, enabled)
+                    val selected = PaymentWatchStore.watchedPackages(this)
+                    result.success(mapOf(
+                        "ok" to ok,
+                        "apps" to PaymentWatchApps.ALL.map {
+                            mapOf(
+                                "packageName" to it.packageName,
+                                "label" to it.label,
+                                "enabled" to selected.contains(it.packageName),
+                            )
+                        },
+                    ))
+                }
                 // ---- 调试模式：悬浮日志窗 + 设置页查看/复制/分享识别日志 ----
                 "isDebugEnabled" ->
                     result.success(PaymentWatchDebug.isEnabled(this))

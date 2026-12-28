@@ -17,6 +17,7 @@ import java.util.UUID
 object PaymentWatchStore {
 
     private const val PREFS_NAME = "payment_watch_prefs"
+    private const val KEY_WATCHED_APPS = "watched_app_packages"
     private const val KEY_RECENT = "recent_signatures"
     private const val KEY_DISMISSED = "dismissed_signatures"
     private const val KEY_PENDING = "pending_payment"
@@ -34,6 +35,53 @@ object PaymentWatchStore {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** 当前用户勾选要监听的 App 包名；从未自定义过时默认全部启用。 */
+    @Synchronized
+    fun watchedPackages(context: Context): Set<String> {
+        val raw = try {
+            prefs(context).getString(KEY_WATCHED_APPS, null)
+        } catch (_: Exception) {
+            null
+        } ?: return PaymentWatchApps.defaultPackages
+        val parsed = try {
+            val arr = JSONArray(raw)
+            val out = LinkedHashSet<String>()
+            for (i in 0 until arr.length()) {
+                val pkg = arr.optString(i, "").trim()
+                if (pkg.isNotEmpty() && PaymentWatchApps.find(pkg) != null) out.add(pkg)
+            }
+            out
+        } catch (_: Exception) {
+            emptySet()
+        }
+        // 保存的内容为空或只剩已下线的 App 时，回退为默认全部启用。
+        return parsed.ifEmpty { PaymentWatchApps.defaultPackages }
+    }
+
+    fun isAppWatched(context: Context, packageName: String): Boolean =
+        watchedPackages(context).contains(packageName)
+
+    /**
+     * 开关某个 App 的付款页识别；至少保留一个 App（否则无障碍服务将收不到任何事件）。
+     * @return true 表示已保存并刷新服务监听列表；false 表示不允许关闭最后一个或包名无效。
+     */
+    @Synchronized
+    fun setAppWatched(context: Context, packageName: String, enabled: Boolean): Boolean {
+        if (PaymentWatchApps.find(packageName) == null) return false
+        val current = watchedPackages(context).toMutableSet()
+        if (enabled) {
+            current.add(packageName)
+        } else {
+            if (current.size <= 1 && current.contains(packageName)) return false
+            current.remove(packageName)
+        }
+        val arr = JSONArray()
+        current.forEach { arr.put(it) }
+        prefs(context).edit().putString(KEY_WATCHED_APPS, arr.toString()).apply()
+        PaymentWatchService.refreshWatchedApps()
+        return true
+    }
 
     fun signature(candidate: PaymentCandidate): String {
         val amount = String.format(Locale.US, "%.2f", candidate.amount)

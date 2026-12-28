@@ -125,7 +125,7 @@ object PaymentWatchDebug {
         sb.append("无障碍已授权: ${PaymentWatchService.isEnabledInSettings(app)}\n")
         sb.append("无障碍服务已连接: ${PaymentWatchService.isConnected}\n")
         sb.append("服务组件: ${PaymentWatchService.SERVICE_CLASS_NAME}\n")
-        sb.append("监听应用数: ${PaymentWatchApps.ALL.size}\n")
+        sb.append("监听应用数: ${PaymentWatchStore.watchedPackages(app).size} / ${PaymentWatchApps.ALL.size}\n")
         sb.append("调试模式: ${if (isEnabled(app)) "开启" else "关闭"}\n")
         sb.append("通知栏保活: ${if (PaymentWatchStore.isKeepAliveNotificationEnabled(app)) "开启" else "关闭"} (运行中=${PaymentKeepAliveService.isRunning})\n")
         try {
@@ -135,6 +135,7 @@ object PaymentWatchDebug {
             sb.append("微信版本: 未安装或不可查询\n")
         }
         sb.append("微信识别方式: 直接截屏 + PaddleOCR PP-OCRv6 Tiny 本地精简 OCR（节点为空时同样兜底）\n")
+        sb.append("支付宝识别方式: 无障碍节点优先；节点为空或未命中成功页时截屏 + 本地 OCR 兜底\n")
         sb.append("识别弹窗: 原地快记底部面板（直接写入 SQLite，不跳转 App）\n")
         try {
             val pm = app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager

@@ -49,6 +49,7 @@ open class PaymentWatchService : AccessibilityService() {
 
         /** 微信 8.0.81+ 会清空无障碍节点；微信窗口出现后直接截屏 OCR，不再先等节点重试为空。 */
         private const val WECHAT_PACKAGE = "com.tencent.mm"
+        private const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
         private const val OCR_MIN_INTERVAL_MS = 1500L
         private const val OCR_SETTLE_MS = 450L
 
@@ -83,6 +84,11 @@ open class PaymentWatchService : AccessibilityService() {
             } catch (e: Exception) {
                 LoggerPlugin.warning(TAG, "同步通知栏保活失败: ${e.message}")
             }
+        }
+
+        /** 设置页开关某个 App 后调用：已连接时立刻刷新系统监听的包名列表。 */
+        fun refreshWatchedApps() {
+            instance?.applyServiceInfo()
         }
 
         /** 系统「已启用的无障碍服务」里是否包含本服务（不依赖系统是否已 bind）。 */
@@ -153,7 +159,7 @@ open class PaymentWatchService : AccessibilityService() {
                 "服务",
                 "无障碍服务已连接 · 组件=$SERVICE_CLASS_NAME · isAccessibilityTool=$toolFlag · " +
                     "flags=${info?.flags} · eventTypes=${info?.eventTypes} · " +
-                    "监听应用=${PaymentWatchApps.ALL.size} 个 · notificationTimeout=${info?.notificationTimeout}"
+                    "监听应用=${PaymentWatchStore.watchedPackages(this).size}/${PaymentWatchApps.ALL.size} 个 · notificationTimeout=${info?.notificationTimeout}"
             )
         } catch (_: Exception) {
             dlog("服务", "无障碍服务已连接")
@@ -171,7 +177,7 @@ open class PaymentWatchService : AccessibilityService() {
                 AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
                 AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             info.notificationTimeout = 150
-            info.packageNames = PaymentWatchApps.packageNames
+            info.packageNames = PaymentWatchStore.watchedPackages(this).toTypedArray()
             serviceInfo = info
         } catch (e: Exception) {
             LoggerPlugin.warning(TAG, "配置无障碍服务参数失败: ${e.message}")
@@ -202,6 +208,7 @@ open class PaymentWatchService : AccessibilityService() {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
         if (PaymentWatchApps.find(pkg) == null) return
+        if (!PaymentWatchStore.isAppWatched(this, pkg)) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -246,15 +253,22 @@ open class PaymentWatchService : AccessibilityService() {
         // 快记面板还开着时不重复识别/截图（否则 OCR 会把面板自身的文字也截进去）
         if (quickOverlay?.isShowing == true) return
 
-        // 微信直接走截图 OCR：不再先读节点、重试 3 次并等待约 2.6 秒。
-        if (pkg == WECHAT_PACKAGE) {
-            val scheduled = scheduleOcrCapture(pkg, eventTypeName, "微信直接OCR")
+        // 微信直接截图 OCR：不等待节点，避免 8.0.81+ 清空节点导致的延迟/漏识别。
+        // 支付宝也直接截图 OCR：支付宝部分版本会合并/清空无障碍节点文字，OCR 结果更稳定。
+        if (pkg == WECHAT_PACKAGE || pkg == ALIPAY_PACKAGE) {
+            val appName = if (pkg == WECHAT_PACKAGE) "微信" else "支付宝"
+            val scheduled = scheduleOcrCapture(pkg, eventTypeName, "${appName}直接OCR")
             if (scheduled) return
-            dlog("OCR", "微信截图 OCR 不可用，退回无障碍节点读取")
+            dlog("OCR", "$appName 截图 OCR 不可用，退回无障碍节点读取")
         }
 
         val lines = collectTexts(pkg)
         if (lines.isEmpty()) {
+            // 支付宝部分版本/页面同样读不到无障碍节点，直接截屏 OCR 兜底。
+            if (pkg == ALIPAY_PACKAGE) {
+                if (scheduleOcrCapture(pkg, eventTypeName, "支付宝节点为空兜底OCR")) return
+                dlog("OCR", "支付宝截图 OCR 不可用，退回无障碍节点读取")
+            }
             if (attempt < retryDelaysMs.size) {
                 // 页面刚切换时窗口树可能还没就绪（微信容器常见），延迟重试几次
                 val delay = retryDelaysMs[attempt]
@@ -296,7 +310,41 @@ open class PaymentWatchService : AccessibilityService() {
             "[$pkg/$eventTypeName] 共 ${lines.size} 行: " +
                 lines.joinToString(" | ").take(MAX_DEBUG_TEXT)
         )
-        handleLines(pkg, eventTypeName, lines, "节点")
+        handleLines(pkg, eventTypeName, lines, "节点", allowOcrFallback = pkg == ALIPAY_PACKAGE)
+    }
+
+    /**
+     * 支付宝节点文字里已经出现成功词/组合规则关键词，但节点解析没命中时，
+     * 改用截屏 OCR 再走同一套规则（部分支付宝页面会合并标题和副文案节点，或读出异常文本）。
+     */
+    private fun shouldFallbackAlipayOcr(
+        pkg: String,
+        lines: List<String>,
+        rules: PaymentRules,
+    ): Boolean {
+        if (pkg != ALIPAY_PACKAGE) return false
+        val hasSuccessHint = rules.successMarkers.any { marker ->
+            lines.any { it.contains(marker) }
+        }
+        if (hasSuccessHint) return true
+        return rules.compositeRules.any { rule ->
+            (rule.packageName.isNullOrBlank() || rule.packageName == pkg) &&
+                rule.allOf.any { kw -> lines.any { it.contains(kw) } }
+        }
+    }
+
+    private fun maybeFallbackAlipayOcr(
+        pkg: String,
+        eventTypeName: String,
+        lines: List<String>,
+        source: String,
+        allowOcrFallback: Boolean,
+        rules: PaymentRules,
+    ) {
+        if (!allowOcrFallback || source != "节点") return
+        if (!shouldFallbackAlipayOcr(pkg, lines, rules)) return
+        dlog("OCR", "[$eventTypeName] 支付宝节点未命中成功页，改用截图 OCR 兜底")
+        scheduleOcrCapture(pkg, eventTypeName, "支付宝节点未命中兜底OCR")
     }
 
     /** 对收集到的页面文字（无障碍节点或 OCR）跑同一套付款成功页判定，并弹出原地快记面板。 */
@@ -305,14 +353,16 @@ open class PaymentWatchService : AccessibilityService() {
         eventTypeName: String,
         lines: List<String>,
         source: String,
+        allowOcrFallback: Boolean = false,
     ) {
+        PaymentRulesStore.maybeRefreshAsync(applicationContext)
+        val rules = PaymentRulesStore.current(this)
         if (lines.size < 2) {
             dlog("结果", "[$source/$eventTypeName] 未命中成功页（文字行数不足 2 行）")
+            maybeFallbackAlipayOcr(pkg, eventTypeName, lines, source, allowOcrFallback, rules)
             return
         }
 
-        PaymentRulesStore.maybeRefreshAsync(applicationContext)
-        val rules = PaymentRulesStore.current(this)
         val candidate = try {
             PaymentPageAnalyzer.analyze(pkg, lines, rules)
         } catch (e: Exception) {
@@ -322,6 +372,7 @@ open class PaymentWatchService : AccessibilityService() {
         }
         if (candidate == null) {
             dlog("结果", "[$source] 未命中成功页（${PaymentPageAnalyzer.diagnose(pkg, lines, rules)}）")
+            maybeFallbackAlipayOcr(pkg, eventTypeName, lines, source, allowOcrFallback, rules)
             return
         }
 
