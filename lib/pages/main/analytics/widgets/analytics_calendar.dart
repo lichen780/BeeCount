@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../l10n/app_localizations.dart';
 import '../../../../providers.dart';
 import '../../../../providers/calendar_providers.dart';
+import '../../../calendar/bindings/calendar_transactions.dart';
 import '../../../calendar/widgets/calendar_month_view.dart';
 import '../../../shared/pickers/wheel_date_picker.dart';
+import '../../../transaction/transaction_editor_page.dart';
 
 /// 洞察页月度日历：展示当前选中月份每天的收入/支出合计。
 /// 与「日历」页共用 [CalendarMonthView] 和每日统计 Provider，样式保持一致。
@@ -25,6 +27,7 @@ class _AnalyticsMonthCalendarState
   static final DateTime _firstDay = DateTime(2000, 1, 1);
 
   DateTime? _selectedDay;
+  final GlobalKey _transactionsKey = GlobalKey();
 
   DateTime get _lastDay {
     final now = DateTime.now();
@@ -78,6 +81,38 @@ class _AnalyticsMonthCalendarState
     _setMonth(picked);
   }
 
+  Future<void> _addTransactionForSelectedDate() async {
+    final base = _selectedDay ?? DateTime.now();
+    final initialDate = DateTime(base.year, base.month, base.day, 12);
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TransactionEditorPage(
+          initialKind: 'expense',
+          quickAdd: true,
+          initialDate: initialDate,
+        ),
+      ),
+    );
+    if (mounted) {
+      ref.read(calendarRefreshProvider.notifier).state++;
+      ref.read(statsRefreshProvider.notifier).state++;
+    }
+  }
+
+  void _revealTransactions() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _transactionsKey.currentContext;
+      if (target == null || !mounted) return;
+      Scrollable.ensureVisible(
+        target,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -86,8 +121,9 @@ class _AnalyticsMonthCalendarState
     final params = (ledgerId: ledgerId, month: month);
     final totals = ref.watch(dailyTotalsByMonthProvider(params));
     final incomeIsRed = ref.watch(incomeExpenseColorSchemeProvider);
+    final selectedDay = _selectedDay;
 
-    return totals.when(
+    final calendar = totals.when(
       skipLoadingOnReload: true,
       loading: () => const BeeSurface(
         child: SizedBox(
@@ -121,7 +157,7 @@ class _AnalyticsMonthCalendarState
         focusedMonth: month,
         firstDay: _firstDay,
         lastDay: _lastDay,
-        selectedDay: _selectedDay,
+        selectedDay: selectedDay,
         totals: values,
         onSelect: (selectedDay, focusedDay) {
           setState(() => _selectedDay = selectedDay);
@@ -129,11 +165,32 @@ class _AnalyticsMonthCalendarState
               focusedDay.month != month.month) {
             _setMonth(focusedDay);
           }
+          _revealTransactions();
         },
         onPage: _setMonth,
         onMonth: _showMonthPicker,
         onJump: _setMonth,
       ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        calendar,
+        if (selectedDay != null) ...[
+          const SizedBox(height: 16),
+          KeyedSubtree(
+            key: _transactionsKey,
+            child: CalendarTransactions(
+              ledgerId: ledgerId,
+              date: selectedDay,
+              onAdd: _addTransactionForSelectedDate,
+              onTransactionChanged: () =>
+                  ref.read(statsRefreshProvider.notifier).state++,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:beecount_ui/beecount_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
+import '../../../utils/chinese_lunar_calendar.dart';
 
 String calendarDateKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
@@ -46,16 +47,21 @@ class CalendarMonthView extends StatelessWidget {
     Widget cell(BuildContext context, DateTime day, DateTime month,
         {bool outside = false}) {
       final (income, expense) = totals[calendarDateKey(day)] ?? (0.0, 0.0);
+      final hasAmount = income > 0 || expense > 0;
+      final lunarLabel = ChineseLunarCalendar.dayLabel(day);
+      final semanticLabel = hasAmount
+          ? '${DateFormat.yMd(locale).format(day)} +${income.toStringAsFixed(2)} -${expense.toStringAsFixed(2)}'
+          : '${DateFormat.yMd(locale).format(day)}${lunarLabel.isEmpty ? '' : ' $lunarLabel'}';
       return BeeCalendarDayCell(
           day: '${day.day}',
-          semanticLabel:
-              '${DateFormat.yMd(locale).format(day)} +${income.toStringAsFixed(2)} -${expense.toStringAsFixed(2)}',
+          semanticLabel: semanticLabel,
           expenseColor: expenseColor ??
               beeTransactionColor(context, BeeTransactionKind.expense),
           incomeColor: incomeColor ??
               beeTransactionColor(context, BeeTransactionKind.income),
           expense: expense > 0 ? calendarCompactAmount(expense, '-') : null,
           income: income > 0 ? calendarCompactAmount(income, '+') : null,
+          subLabel: !hasAmount && lunarLabel.isNotEmpty ? lunarLabel : null,
           selected: isSameDay(day, selectedDay),
           today: isSameDay(day, DateTime.now()),
           outside: outside);

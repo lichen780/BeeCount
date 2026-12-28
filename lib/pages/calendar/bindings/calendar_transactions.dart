@@ -14,10 +14,12 @@ class CalendarTransactions extends ConsumerWidget {
       {super.key,
       required this.ledgerId,
       required this.date,
-      required this.onAdd});
+      required this.onAdd,
+      this.onTransactionChanged});
   final int ledgerId;
   final DateTime date;
   final VoidCallback onAdd;
+  final VoidCallback? onTransactionChanged;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context),
@@ -91,6 +93,7 @@ class CalendarTransactions extends ConsumerWidget {
                                 ref
                                     .read(calendarRefreshProvider.notifier)
                                     .state++;
+                                onTransactionChanged?.call();
                               }
                             })
                     ])))

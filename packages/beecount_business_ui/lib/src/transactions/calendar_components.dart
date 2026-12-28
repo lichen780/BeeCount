@@ -55,17 +55,21 @@ class BeeCalendarDayCell extends StatelessWidget {
       required this.incomeColor,
       this.expense,
       this.income,
+      this.subLabel,
+      this.subLabelColor,
       this.selected = false,
       this.today = false,
       this.outside = false});
   final String day, semanticLabel;
-  final String? expense, income;
+  final String? expense, income, subLabel;
   final Color expenseColor, incomeColor;
+  final Color? subLabelColor;
   final bool selected, today, outside;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), cs = theme.colorScheme;
     final fg = selected ? cs.onPrimary : cs.onSurface;
+    final hasAmount = expense != null || income != null;
     return Semantics(
         label: semanticLabel,
         selected: selected,
@@ -102,15 +106,32 @@ class BeeCalendarDayCell extends StatelessWidget {
                                     fontWeight: selected || today
                                         ? FontWeight.w600
                                         : FontWeight.w400))),
-                        if (!outside && (expense != null || income != null))
+                        if (hasAmount) ...[
                           const SizedBox(height: 3),
-                        if (!outside && expense != null)
-                          _amount(expense!, expenseColor),
-                        if (!outside && income != null)
-                          _amount(income!, incomeColor),
+                          if (expense != null)
+                            _amount(expense!, expenseColor),
+                          if (income != null)
+                            _amount(income!, incomeColor),
+                        ] else if (subLabel != null &&
+                            subLabel!.isNotEmpty) ...[
+                          const SizedBox(height: 3),
+                          _subLabel(subLabel!,
+                              subLabelColor ?? theme.hintColor),
+                        ],
                       ]);
                     })))));
   }
+
+  Widget _subLabel(String value, Color color) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1),
+      child: Text(value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontSize: 10,
+              height: 1.15,
+              fontWeight: FontWeight.w400,
+              color: color)));
 
   Widget _amount(String value, Color color) => Padding(
       padding: const EdgeInsets.symmetric(horizontal: 1),
