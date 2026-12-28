@@ -563,6 +563,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     final scheme = theme.colorScheme;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     String t(String cn, String en) => zh ? cn : en;
+    final supported = PaymentWatchService.instance.supported;
 
     return Scaffold(
       appBar: AppBar(title: Text(t('付款页自动记账', 'Payment page watcher'))),
