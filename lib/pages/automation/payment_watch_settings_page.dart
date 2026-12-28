@@ -388,8 +388,9 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     );
   }
 
-  Widget _buildKeepAliveCard(ThemeData theme, ColorScheme scheme, bool zh) {
+  Widget _buildAccessCard(ThemeData theme, ColorScheme scheme, bool zh) {
     String t(String cn, String en) => zh ? cn : en;
+    final supported = PaymentWatchService.instance.supported;
     final manufacturer =
         (_batteryInfo['manufacturer']?.toString() ?? '').toLowerCase();
     final isXiaomi = manufacturer.contains('xiaomi') ||
@@ -405,77 +406,55 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
             Row(
               children: [
                 Icon(
-                  _batteryIgnored
-                      ? Icons.battery_charging_full
-                      : Icons.battery_alert,
-                  color: _batteryIgnored ? Colors.green : Colors.orange,
+                  _enabled ? Icons.check_circle : Icons.radio_button_unchecked,
+                  color: _enabled ? Colors.green : scheme.outline,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    t('后台保活', 'Background keep-alive'),
+                    t('无障碍与后台保活', 'Accessibility & keep-alive'),
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
+                if (!_loading)
+                  Text(
+                    _enabled ? t('已开启', 'Enabled') : t('未开启', 'Disabled'),
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: _enabled ? Colors.green : scheme.outline,
+                    ),
+                  ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              _batteryIgnored
-                  ? t('已忽略电池优化。', 'Battery optimization is ignored.')
-                  : t(
-                      '未忽略电池优化：系统可能在锁屏或切后台后断开无障碍服务，导致付款页不再弹窗。',
-                      'Battery optimization is not ignored; the system may kill the accessibility '
-                          'service in the background.',
-                    ),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: _batteryIgnored ? null : Colors.orange.shade800,
+              t(
+                '开启后在支持的 App 付款成功页弹出记账面板；开启后台保活可减少漏记。',
+                'Shows the quick-record sheet on payment-success pages; keep-alive reduces missed records.',
               ),
+              style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (!_batteryIgnored)
-                  FilledButton.tonalIcon(
-                    onPressed: _requestBatteryIgnore,
-                    icon: const Icon(Icons.battery_saver, size: 18),
-                    label: Text(t('忽略电池优化', 'Ignore battery optimization')),
-                  ),
-                OutlinedButton.icon(
-                  onPressed: _openAppDetails,
-                  icon: const Icon(Icons.settings_applications, size: 18),
-                  label: Text(t('打开应用设置', 'App settings')),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Container(
+            SizedBox(
               width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                isXiaomi
-                    ? t(
-                        '小米 / Redmi / POCO（HyperOS/MIUI）建议同时设置：\n'
-                        '1. 应用信息 → 省电/电池 → 省电策略改为「无限制」；\n'
-                        '2. 允许「自启动」「后台活动」；\n'
-                        '3. 最近任务里把蜜蜂记账卡片下拉锁定，避免被一键清理。',
-                        'For Xiaomi/Redmi/POCO: set battery policy to “No restrictions”, '
-                            'allow autostart and background activity, and lock the app in recents.',
-                      )
-                    : t(
-                        '建议在应用设置中允许「自启动 / 后台运行」，并把省电策略设为无限制；'
-                        '不同品牌入口名称略有差异。',
-                        'Allow autostart/background activity and set battery policy to unrestricted.',
-                      ),
-                style: theme.textTheme.bodySmall?.copyWith(height: 1.5),
+              child: FilledButton(
+                onPressed: supported ? _openSettings : null,
+                child: Text(
+                  _enabled
+                      ? t('修改无障碍授权', 'Change accessibility permission')
+                      : t('开启无障碍服务', 'Enable accessibility service'),
+                ),
               ),
             ),
+            if (_enabled && !_connected) ...[
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  '系统已授权但服务未连接，请在系统设置里关闭后重新开启。',
+                  'Permission is granted but the service is not connected. Toggle it off and on in system settings.',
+                ),
+                style: TextStyle(color: scheme.error, fontSize: 12),
+              ),
+            ],
             const Divider(height: 24),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -484,7 +463,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
               secondary: const Icon(Icons.notifications_active_outlined),
               title: Row(
                 children: [
-                  Expanded(child: Text(t('通知栏保活', 'Notification keep-alive'))),
+                  Expanded(child: Text(t('后台保活', 'Background keep-alive'))),
                   if (_keepAliveNotification && _keepAliveRunning)
                     Padding(
                       padding: const EdgeInsets.only(left: 6),
@@ -498,13 +477,8 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
               ),
               subtitle: Text(
                 t(
-                  '开启后在通知栏显示一条常驻静音通知「蜜蜂记账 · 付款页监听运行中」，用前台服务保持进程不被系统冻结；'
-                  '通知上可点「停止保活」，点通知本身回到记账 App。\n'
-                  '注意：它不能替代电池白名单和自启动设置，极端内存压力下系统仍可能清理进程。',
-                  'Shows a silent ongoing notification in the status bar and runs a foreground '
-                      'service so the watcher is less likely to be frozen. Tap the notification to '
-                      'return to the app or stop it from the action button. It does not replace '
-                      'battery whitelist/autostart.',
+                  '常驻通知保持后台运行，可在通知上停止保活；不能替代电池白名单和自启动。',
+                  'Ongoing notification keeps the service alive; stop it from the notification. It does not replace battery whitelist/autostart.',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -514,12 +488,67 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   t(
-                    '无障碍服务当前未连接：常驻通知会在无障碍授权并连接后显示「已连接」。',
-                    'Accessibility service is not connected yet; the notification will show '
-                        'connected once it is.',
+                    '无障碍服务连接后常驻通知才会显示运行中。',
+                    'The notification starts running once the accessibility service connects.',
                   ),
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: Colors.orange.shade800),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  _batteryIgnored
+                      ? Icons.battery_charging_full
+                      : Icons.battery_alert,
+                  size: 20,
+                  color: _batteryIgnored ? Colors.green : Colors.orange,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _batteryIgnored
+                        ? t('电池优化：已忽略', 'Battery optimization: ignored')
+                        : t('电池优化：未忽略', 'Battery optimization: not ignored'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _batteryIgnored ? null : Colors.orange.shade800,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _batteryIgnored ? null : _requestBatteryIgnore,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(_batteryIgnored
+                      ? t('已忽略', 'Ignored')
+                      : t('去忽略', 'Ignore')),
+                ),
+                TextButton(
+                  onPressed: _openAppDetails,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 36),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(t('应用设置', 'Settings')),
+                ),
+              ],
+            ),
+            if (isXiaomi)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  t(
+                    '小米 / Redmi / POCO 建议在应用设置中允许自启动、后台无限制，并锁定后台。',
+                    'On Xiaomi/Redmi/POCO, allow autostart and background activity, and lock the app in recents.',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.hintColor,
+                  ),
                 ),
               ),
           ],
@@ -534,86 +563,15 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     final scheme = theme.colorScheme;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
     String t(String cn, String en) => zh ? cn : en;
-    final supported = PaymentWatchService.instance.supported;
 
     return Scaffold(
       appBar: AppBar(title: Text(t('付款页自动记账', 'Payment page watcher'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        _enabled
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
-                        color: _enabled ? Colors.green : scheme.outline,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _loading
-                              ? t('检测中…', 'Checking…')
-                              : _enabled
-                                  ? t('已开启', 'Enabled')
-                                  : t('未开启', 'Disabled'),
-                          style: theme.textTheme.titleMedium,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    t(
-                      '开启后，在微信、支付宝、抖音、淘宝、京东等应用出现“支付成功 / 付款成功 / 交易成功”页面时，'
-                      '屏幕底部会弹出「记得记账」快记面板：可直接改金额、分类、账户、账本、备注，'
-                      '点「保存账单」直接写入本地账本，不用跳转到蜜蜂记账；微信窗口会直接截屏并在本机做 OCR 识别。',
-                      'When enabled, a quick-record bottom sheet appears on payment-success pages in '
-                      'supported apps. Edit the amount / category / account / ledger / note and tap '
-                      '“Save” to write straight into the local ledger. WeChat screens are recognized '
-                      'directly by on-device OCR of a screenshot.',
-                    ),
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: supported ? _openSettings : null,
-                      child: Text(
-                        _enabled
-                            ? t('修改系统无障碍授权',
-                                'Change accessibility permission')
-                            : t('去系统设置开启无障碍服务',
-                                'Open accessibility settings'),
-                      ),
-                    ),
-                  ),
-                  if (_enabled && !_connected) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      t(
-                        '系统已授权但服务尚未连接：可到系统设置里关闭后重新开启，或重启手机。',
-                        'Permission is granted but the service is not connected yet. '
-                        'Toggle it off and on in system settings, or restart the phone.',
-                      ),
-                      style: TextStyle(color: scheme.error, fontSize: 12),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+          _buildAccessCard(theme, scheme, zh),
           const SizedBox(height: 12),
           _buildCloudRulesCard(theme, scheme, zh),
-          const SizedBox(height: 12),
-          _buildKeepAliveCard(theme, scheme, zh),
           const SizedBox(height: 12),
           if (_apps.isNotEmpty)
             Card(
@@ -779,12 +737,10 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                       '• 历史订单详情里的“交易成功”也可能被识别，若不想被打扰可点“忽略”，或在日志中反馈给开发者收紧规则。\n'
                       '• 同一笔付款 90 秒内只弹一次；点“忽略”/关闭或 2 分钟不操作后，10 分钟内不再打扰。\n'
                       '• Android 13 及以上从 APK 安装时，若无障碍开关是灰色的，请到 应用信息 → 右上角菜单 → 允许受限设置。\n'
-                      '• 请在上方「后台保活」里忽略电池优化，并允许自启动 / 后台运行；国产 ROM 还需锁定后台。\n'
                       '• 只在本机读取当前页面文字；微信会在本机截屏一次并用本地 OCR 识别（不保存截图），不模拟点击。仅「云端识别规则」会发起 GET 请求下载规则 JSON，页面文字和截图不会上传。',
                       '• Only payment-success pages trigger the card; failed / pending / income / refund pages are ignored.\n'
                       '• The same payment pops up once per 90 seconds; “Ignore” or no action for 20 seconds silences it for 10 minutes.\n'
                       '• On Android 13+, if the accessibility toggle is greyed out for a sideloaded APK, allow restricted settings in App info → ⋮.\n'
-                      '• Add BeeCount to the battery optimization whitelist and allow background autostart.\n'
                       '• Page text is processed on-device only; WeChat screens are OCR-ed locally from one screenshot (never saved). Only the cloud-rules URL is fetched over HTTP GET; page text and screenshots are never uploaded. No simulated taps.',
                     ),
                     style: theme.textTheme.bodySmall?.copyWith(height: 1.5),

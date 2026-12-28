@@ -41,6 +41,6 @@
     <!-- prod: android/app/src/prod/res/values/strings.xml -->
 
     <!-- 付款完成页监听（无障碍服务） -->
-    <string name="payment_watch_service_label">蜜蜂记账 · 付款页监听</string>
-    <string name="payment_watch_accessibility_desc">识别微信、支付宝、抖音、淘宝、京东等应用展示的付款成功页面，并弹出记账确认卡片。只在本机读取页面文字，不上传任何数据。</string>
+    <string name="payment_watch_service_label">蜜蜂记账</string>
+    <string name="payment_watch_accessibility_desc">在支持的 App 付款成功页弹出记账面板，仅在本机处理数据。</string>
 </resources>

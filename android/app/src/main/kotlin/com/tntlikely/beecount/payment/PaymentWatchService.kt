@@ -455,7 +455,7 @@ open class PaymentWatchService : AccessibilityService() {
             dlog(
                 "OCR",
                 "当前无障碍服务未获得截图能力（canTakeScreenshot）：" +
-                    "请重新安装新版 APK 后在系统设置里关开一次「蜜蜂记账 · 付款页监听」"
+                    "请重新安装新版 APK 后在系统设置里关开一次「蜜蜂记账」"
             )
             return false
         }

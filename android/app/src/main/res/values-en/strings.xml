@@ -37,6 +37,6 @@
     <string name="notification_channel_reminder_description">Daily Recording Reminder</string>
 
     <!-- Payment success page watcher (accessibility service) -->
-    <string name="payment_watch_service_label">BeeCount · Payment page watcher</string>
-    <string name="payment_watch_accessibility_desc">Detects payment-success pages in WeChat, Alipay, Douyin, Taobao, JD and other supported apps, then shows a confirm-to-record card. Page text is processed on this device only.</string>
+    <string name="payment_watch_service_label">BeeCount</string>
+    <string name="payment_watch_accessibility_desc">Shows a quick-record sheet on payment-success pages in supported apps. Data is processed on this device only.</string>
 </resources>
