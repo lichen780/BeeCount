@@ -1,0 +1,314 @@
+import 'package:flutter/material.dart';
+
+import '../widget_spec.dart' show HWSize;
+import 'widget_view_style.dart';
+
+/// 收支速览只展示调用方已经按账本币种格式化的金额。
+class GlanceView extends StatelessWidget {
+  final HWSize size;
+  final String todayExpense;
+  final String todayIncome;
+  final String monthExpense;
+  final String monthIncome;
+  final Color themeColor;
+  final bool redForIncome;
+  final bool dark;
+  final String titleLabel;
+  final String monthSuffix;
+  final String todayLabel;
+  final String todayExpenseLabel;
+  final String todayIncomeLabel;
+  final String monthExpenseLabel;
+  final String monthIncomeLabel;
+  final String? periodLabel;
+  final String? currencyCode;
+  final double width;
+  final double height;
+  final bool isolatePreviewTypography;
+
+  const GlanceView.medium({
+    super.key,
+    required this.todayExpense,
+    required this.todayIncome,
+    required this.monthExpense,
+    required this.monthIncome,
+    required this.themeColor,
+    required this.redForIncome,
+    required this.dark,
+    this.monthSuffix = '月',
+    required this.todayExpenseLabel,
+    required this.todayIncomeLabel,
+    required this.monthExpenseLabel,
+    required this.monthIncomeLabel,
+    required this.width,
+    required this.height,
+    this.titleLabel = '收支速览',
+    this.todayLabel = '今日',
+    this.periodLabel,
+    this.currencyCode,
+    this.isolatePreviewTypography = false,
+  }) : size = HWSize.medium;
+
+  const GlanceView.small({
+    super.key,
+    required this.todayExpense,
+    required this.monthExpense,
+    required this.monthIncome,
+    required this.themeColor,
+    required this.redForIncome,
+    required this.dark,
+    required this.todayLabel,
+    required this.todayExpenseLabel,
+    required this.monthExpenseLabel,
+    required this.monthIncomeLabel,
+    required this.width,
+    required this.height,
+    this.todayIncome = '',
+    this.titleLabel = '',
+    this.monthSuffix = '',
+    this.todayIncomeLabel = '',
+    this.isolatePreviewTypography = false,
+  })  : size = HWSize.small,
+        periodLabel = null,
+        currencyCode = null;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = size == HWSize.small;
+    // Android's 2:1 launcher uses a 182dp canvas to center the 169dp artwork.
+    final cardHeight = small || height <= 169 ? height : 169.0;
+    final surface = WidgetCardSurface(
+      width: width,
+      height: cardHeight,
+      dark: dark,
+      padding: small ? const EdgeInsets.all(11) : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          WidgetCardHeading(
+            icon: Icons.dashboard_outlined,
+            title: titleLabel.isEmpty ? todayLabel : titleLabel,
+            meta: small
+                ? null
+                : [
+                    periodLabel ?? '${DateTime.now().month}$monthSuffix',
+                    if (currencyCode?.isNotEmpty == true) currencyCode!,
+                  ].join(' · '),
+            dark: dark,
+            compact: small,
+            accent: themeColor,
+          ),
+          SizedBox(height: small ? 6 : 8),
+          Expanded(child: small ? _compact() : _grid()),
+        ],
+      ),
+    );
+    final canvas = SizedBox(
+      width: width,
+      height: height,
+      child: Center(child: surface),
+    );
+    return isolatePreviewTypography
+        ? DefaultTextStyle(style: const TextStyle(), child: canvas)
+        : canvas;
+  }
+
+  Widget _label(String text, double fontSize, {int? maxLines = 1}) => Text(
+        text,
+        maxLines: maxLines,
+        overflow:
+            maxLines == null ? TextOverflow.visible : TextOverflow.ellipsis,
+        style: TextStyle(
+          color: widgetTextSecondary(dark),
+          fontSize: fontSize,
+          fontWeight: FontWeight.w500,
+          height: 1.15,
+        ),
+      );
+
+  Widget _semanticDot(Color color) => Container(
+        width: 5.5,
+        height: 5.5,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      );
+
+  Widget _compact() {
+    final expenseColor = widgetExpenseColor(redForIncome, dark: dark);
+    final incomeColor = widgetIncomeColor(redForIncome, dark: dark);
+
+    Widget mini(String label, String value, Color color) => Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: WidgetOverflowClip(
+                  alignment: Alignment.topLeft,
+                  child: _label(label, 9, maxLines: null),
+                ),
+              ),
+              const SizedBox(height: 2),
+              WidgetCardMoney(
+                amount: value,
+                dark: dark,
+                fontSize: 13,
+                color: color,
+              ),
+            ],
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          flex: 112,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  _semanticDot(expenseColor),
+                  const SizedBox(width: 4),
+                  Expanded(child: _label(todayExpenseLabel, 10)),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Flexible(
+                child: WidgetCardMoney(
+                  amount: todayExpense,
+                  dark: dark,
+                  fontSize: 24,
+                  color: expenseColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Container(height: 1, color: widgetDivider(dark)),
+        const SizedBox(height: 6),
+        Expanded(
+          flex: 92,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              mini(monthExpenseLabel, monthExpense, expenseColor),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Container(width: 1, color: widgetDivider(dark)),
+              ),
+              mini(monthIncomeLabel, monthIncome, incomeColor),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _grid() {
+    final expenseColor = widgetExpenseColor(redForIncome, dark: dark);
+    final incomeColor = widgetIncomeColor(redForIncome, dark: dark);
+
+    Widget column({
+      required String todayLabel,
+      required String todayValue,
+      required String monthLabel,
+      required String monthValue,
+      required Color ink,
+    }) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: 132,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Row(
+                      children: [
+                        _semanticDot(ink),
+                        const SizedBox(width: 5),
+                        Expanded(child: _label(todayLabel, 11)),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.add_rounded,
+                          size: 13.5,
+                          color: ink.withValues(alpha: 0.72),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Flexible(
+                      child: WidgetCardMoney(
+                        amount: todayValue,
+                        dark: dark,
+                        fontSize: 24,
+                        color: ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(height: 1, color: widgetDivider(dark)),
+              const SizedBox(height: 6),
+              Expanded(
+                flex: 68,
+                child: LayoutBuilder(
+                  builder: (context, box) => Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerStart,
+                          child: _label(monthLabel, 10.5),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      ConstrainedBox(
+                        constraints:
+                            BoxConstraints(maxWidth: box.maxWidth * 0.56),
+                        child: WidgetCardMoney(
+                          amount: monthValue,
+                          dark: dark,
+                          fontSize: 15.5,
+                          color: ink,
+                          alignment: Alignment.centerRight,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        column(
+          todayLabel: todayExpenseLabel,
+          todayValue: todayExpense,
+          monthLabel: monthExpenseLabel,
+          monthValue: monthExpense,
+          ink: expenseColor,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 2),
+          child: Container(width: 1, color: widgetDivider(dark)),
+        ),
+        column(
+          todayLabel: todayIncomeLabel,
+          todayValue: todayIncome,
+          monthLabel: monthIncomeLabel,
+          monthValue: monthIncome,
+          ink: incomeColor,
+        ),
+      ],
+    );
+  }
+}

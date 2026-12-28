@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    付款完成页监听（无障碍服务）配置。
+
+    - 只监听白名单 App，其他 App 的事件系统不会派发过来；
+    - typeWindowStateChanged / typeWindowContentChanged / typeWindowsChanged 覆盖
+      「页面切换进入成功页」和「金额/商户文字异步渲染完成」两种时机；
+    - flagIncludeNotImportantViews：微信/支付宝多个节点 importantForAccessibility=no，
+      不加会读不到金额或状态文案；
+    - flagRetrieveInteractiveWindows：支付宝等页面有多个窗口，需要能拿到当前应用窗口根节点；
+    - isAccessibilityTool=true：Android 14+ 支付/敏感页面可标记 accessibilityDataSensitive，
+      非“无障碍工具”类服务会被系统拒绝读取节点（微信支付页在部分机型/版本上表现为只返回空树）；
+    - 不申请 flagRequestTouchExplorationMode（会改变整机触摸交互，影响正常使用）。
+
+注意：微信 8.0.81+ 会在应用层按账号灰度清空无障碍节点（与系统敏感标记无关），
+这类情况任何第三方服务都读不到文字；本服务已开启 canTakeScreenshot，读不到节点时
+（目前仅微信）改用 takeScreenshot() + PaddleOCR PP-OCRv6 Tiny 本地精简 OCR 识别屏幕文字，再走同一套判定规则。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged|typeWindowsChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagRetrieveInteractiveWindows|flagReportViewIds"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:isAccessibilityTool="true"
+    android:notificationTimeout="150"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.ss.android.ugc.aweme,com.ss.android.ugc.aweme.lite,com.taobao.taobao,com.tmall.wireless,com.jingdong.app.mall,com.xunmeng.pinduoduo,com.sankuai.meituan,com.smile.gifmaker,com.xingin.xhs,com.unionpay,com.tencent.mobileqq,com.sdu.didi.psnger"
+    android:description="@string/payment_watch_accessibility_desc" />
