@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
+import java.util.Calendar
 import java.util.UUID
 
 /** 底部快记面板里可选的账本。 */
@@ -40,6 +41,13 @@ data class QuickRecordData(
     val lastExpenseCategoryId: Long?,
     val lastIncomeCategoryId: Long?,
     val lastAccountId: Long?,
+)
+
+/** 通知栏展示用的当前账本支出汇总。 */
+data class ExpenseSummary(
+    val currency: String,
+    val todayExpense: Double,
+    val monthExpense: Double,
 )
 
 /**
@@ -313,6 +321,106 @@ object PaymentQuickRecordStore {
                     e.stackTraceToString().lineSequence().take(8).joinToString("\n"),
             )
             return QuickRecordLoadResult(null, message, file.absolutePath)
+        } finally {
+            try {
+                db?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 读取当前账本的本日支出 / 本月支出，供通知栏常驻通知展示。 */
+    fun loadExpenseSummary(context: Context): ExpenseSummary? {
+        val file = dbFile(context)
+        if (!file.isFile) return null
+        var db: SQLiteDatabase? = null
+        try {
+            db = SQLiteDatabase.openDatabase(
+                file.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY,
+            )
+            execPragma(db, "busy_timeout = 1200")
+            val ledgerColumns = tableColumns(db, "ledgers")
+            val txColumns = tableColumns(db, "transactions")
+            if (ledgerColumns.isEmpty() || txColumns.isEmpty()) return null
+
+            val currencyExpr = if ("currency" in ledgerColumns) "currency" else "NULL"
+            val monthStartExpr =
+                if ("month_start_day" in ledgerColumns) "month_start_day" else "1"
+            val ledgers = ArrayList<Triple<Long, String, Int>>()
+            db.rawQuery(
+                "SELECT id, $currencyExpr, $monthStartExpr FROM ledgers ORDER BY id ASC",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val currency = c.getString(1)?.trim().orEmpty().ifEmpty { "CNY" }
+                    val monthStartDay = if (c.isNull(2)) 1 else c.getInt(2).coerceIn(1, 28)
+                    ledgers.add(Triple(c.getLong(0), currency, monthStartDay))
+                }
+            }
+            if (ledgers.isEmpty()) return null
+
+            val currentId = resolveCurrentLedgerId(
+                context,
+                ledgers.map { (id, currency) -> QuickLedger(id, "", currency) },
+            ) ?: ledgers.first().first
+            val ledger = ledgers.firstOrNull { it.first == currentId } ?: ledgers.first()
+
+            val amountExpr =
+                if ("native_amount" in txColumns) "COALESCE(native_amount, amount)" else "amount"
+            val excludeClause =
+                if ("exclude_from_stats" in txColumns) " AND exclude_from_stats = 0" else ""
+            val database = db
+            fun sumBetween(startSec: Long, endSec: Long): Double {
+                val sql = "SELECT COALESCE(SUM(CASE WHEN type = 'expense' " +
+                    "THEN $amountExpr ELSE 0 END), 0) FROM transactions " +
+                    "WHERE ledger_id = ? AND happened_at >= ? AND happened_at < ?$excludeClause"
+                database.rawQuery(
+                    sql,
+                    arrayOf(ledger.first.toString(), startSec.toString(), endSec.toString()),
+                ).use { c ->
+                    return if (c.moveToFirst()) c.getDouble(0) else 0.0
+                }
+            }
+
+            val now = Calendar.getInstance()
+            val todayStart = (now.clone() as Calendar).apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val todayEnd = (todayStart.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_MONTH, 1)
+            }
+            val monthStart = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                set(Calendar.DAY_OF_MONTH, ledger.third)
+                if (now.get(Calendar.DAY_OF_MONTH) < ledger.third) {
+                    add(Calendar.MONTH, -1)
+                }
+            }
+            val monthEnd = (monthStart.clone() as Calendar).apply {
+                add(Calendar.MONTH, 1)
+            }
+
+            return ExpenseSummary(
+                currency = ledger.second,
+                todayExpense = sumBetween(
+                    todayStart.timeInMillis / 1000L,
+                    todayEnd.timeInMillis / 1000L,
+                ),
+                monthExpense = sumBetween(
+                    monthStart.timeInMillis / 1000L,
+                    monthEnd.timeInMillis / 1000L,
+                ),
+            )
+        } catch (_: Exception) {
+            return null
         } finally {
             try {
                 db?.close()

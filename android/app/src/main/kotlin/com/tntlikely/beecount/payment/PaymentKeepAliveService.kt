@@ -9,11 +9,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.tntlikely.beecount.LoggerPlugin
 import com.tntlikely.beecount.MainActivity
 import com.tntlikely.beecount.R
+import java.util.Locale
 
 /**
  * 付款页监听的「通知栏保活」常驻前台服务。
@@ -38,6 +41,17 @@ class PaymentKeepAliveService : Service() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        private var instance: PaymentKeepAliveService? = null
+
+        /** 账单或当前账本变化后刷新通知栏上的本日/本月支出。 */
+        fun refresh(context: Context) {
+            val service = instance ?: return
+            Handler(Looper.getMainLooper()).post {
+                if (instance === service) service.updateNotification()
+            }
+        }
 
         fun start(context: Context) {
             val app = context.applicationContext
@@ -73,6 +87,7 @@ class PaymentKeepAliveService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         ensureChannel()
     }
 
@@ -104,6 +119,7 @@ class PaymentKeepAliveService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (instance === this) instance = null
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {
@@ -129,6 +145,18 @@ class PaymentKeepAliveService : Service() {
         }
     }
 
+    private fun updateNotification() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification())
+        } catch (e: Exception) {
+            LoggerPlugin.warning(TAG, "刷新通知栏保活失败: ${e.message}")
+        }
+    }
+
+    private fun formatExpense(symbol: String, amount: Double): String =
+        String.format(Locale.US, "%s%,.2f", symbol, amount)
+
     private fun buildNotification(): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(
@@ -150,17 +178,18 @@ class PaymentKeepAliveService : Service() {
         }
         val stopPending = PendingIntent.getService(this, 2402, stopIntent, flags)
 
-        val connected = PaymentWatchService.isConnected
-        val text = if (connected) {
-            "无障碍服务已连接 · 点按打开蜜蜂记账"
-        } else {
-            "无障碍服务未连接 · 请到系统设置开启「蜜蜂记账 · 付款页监听」"
-        }
+        val summary = PaymentQuickRecordStore.loadExpenseSummary(this)
+        val symbol = CurrencySymbols.symbol(summary?.currency)
+        val today = summary?.let { formatExpense(symbol, it.todayExpense) } ?: "--"
+        val month = summary?.let { formatExpense(symbol, it.monthExpense) } ?: "--"
+        val collapsedText = "本日支出 $today · 本月支出 $month"
+        val expandedText = "本日支出  $today\n本月支出  $month"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("蜜蜂记账 · 付款页监听运行中")
-            .setContentText(text)
+            .setContentTitle("蜜蜂记账")
+            .setContentText(collapsedText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(expandedText))
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setShowWhen(false)

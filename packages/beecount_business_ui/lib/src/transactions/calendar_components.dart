@@ -33,8 +33,8 @@ class BeeCalendarMonthHeading extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                               color: Theme.of(context).colorScheme.onSurface,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600))),
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700))),
                   const SizedBox(width: 4),
                   BeeLineIcon('ChevronDown',
                       size: 16, color: Theme.of(context).colorScheme.onSurface)
@@ -68,19 +68,22 @@ class BeeCalendarDayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), cs = theme.colorScheme;
-    final fg = selected ? cs.onPrimary : cs.onSurface;
+    final highlighted = selected || today;
+    final fg = highlighted ? cs.primary : cs.onSurface;
     final hasAmount = expense != null || income != null;
+    final subColor =
+        subLabelColor ?? (highlighted ? cs.primary.withValues(alpha: .72) : theme.hintColor);
     return Semantics(
         label: semanticLabel,
         selected: selected,
         child: ExcludeSemantics(
             child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 1, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
                 child: Opacity(
                     opacity: outside ? .35 : 1,
                     child: LayoutBuilder(builder: (context, box) {
                       final side =
-                          (32 * MediaQuery.textScalerOf(context).scale(1))
+                          (34 * MediaQuery.textScalerOf(context).scale(1))
                               .clamp(0.0, box.maxWidth);
                       return Column(children: [
                         Container(
@@ -89,34 +92,37 @@ class BeeCalendarDayCell extends StatelessWidget {
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
                                 color: selected
-                                    ? cs.primary
+                                    ? cs.primary.withValues(alpha: .12)
                                     : today
-                                        ? cs.primary.withValues(alpha: .09)
+                                        ? cs.primary.withValues(alpha: .06)
                                         : Colors.transparent,
                                 borderRadius: BorderRadius.circular(12),
-                                border: today && !selected
+                                border: selected
                                     ? Border.all(
-                                        color: cs.primary.withValues(alpha: .5))
-                                    : null),
+                                        color: cs.primary.withValues(alpha: .7),
+                                        width: 1.4)
+                                    : today
+                                        ? Border.all(
+                                            color: cs.primary.withValues(alpha: .35))
+                                        : null),
                             child: Text(day,
                                 style: TextStyle(
-                                    fontSize: 14,
-                                    height: 1.2,
+                                    fontSize: 15,
+                                    height: 1.1,
                                     color: fg,
-                                    fontWeight: selected || today
-                                        ? FontWeight.w600
-                                        : FontWeight.w400))),
+                                    fontWeight: highlighted
+                                        ? FontWeight.w700
+                                        : FontWeight.w600))),
                         if (hasAmount) ...[
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 4),
                           if (expense != null)
                             _amount(expense!, expenseColor),
                           if (income != null)
                             _amount(income!, incomeColor),
                         ] else if (subLabel != null &&
                             subLabel!.isNotEmpty) ...[
-                          const SizedBox(height: 3),
-                          _subLabel(subLabel!,
-                              subLabelColor ?? theme.hintColor),
+                          const SizedBox(height: 4),
+                          _subLabel(subLabel!, subColor),
                         ],
                       ]);
                     })))));
@@ -139,9 +145,10 @@ class BeeCalendarDayCell extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-              fontSize: 10,
+              fontSize: 11,
               height: 1.15,
               fontWeight: FontWeight.w600,
+              letterSpacing: -0.2,
               color: color)));
 }
 

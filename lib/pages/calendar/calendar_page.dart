@@ -48,7 +48,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage>
             skipLoadingOnReload: true,
             loading: () => const BeeSurface(
                 child: SizedBox(
-                    height: 458,
+                    height: 500,
                     child: Center(child: CircularProgressIndicator()))),
             error: (error, _) => BeeEmptyState(
                 title: 'Error: $error',

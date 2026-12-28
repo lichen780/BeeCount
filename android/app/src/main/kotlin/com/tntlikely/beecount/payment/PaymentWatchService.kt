@@ -396,6 +396,7 @@ open class PaymentWatchService : AccessibilityService() {
                 quickOverlayPkg = null
                 dlog("操作", "已点「保存账单」：直接写入数据库，未跳转 App: $summary")
                 PaymentWatchStore.recordNativeSave(this, summary, candidate.appLabel, candidate.amount)
+                PaymentKeepAliveService.refresh(this)
                 try {
                     Toast.makeText(this, "已保存账单：$summary", Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) {

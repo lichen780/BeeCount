@@ -127,7 +127,7 @@ class _AnalyticsMonthCalendarState
       skipLoadingOnReload: true,
       loading: () => const BeeSurface(
         child: SizedBox(
-          height: 360,
+          height: 410,
           child: Center(child: CircularProgressIndicator()),
         ),
       ),
