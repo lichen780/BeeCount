@@ -4,7 +4,7 @@ package com.tntlikely.beecount.payment
  * 可热更新的付款页识别规则（纯 Kotlin，不依赖 Android API）。
  *
  * 所有识别规则只从云端 JSON 获取，APK 不再内置任何成功词/拒绝词/金额标签/组合规则/
- * 商户标签/商户黑名单/交易号标签。运行时由 [PaymentRulesStore] 拉取并缓存最近一次成功获取的云端规则；
+ * 商户标签/商户黑名单/交易号标签/自动分类规则。运行时由 [PaymentRulesStore] 拉取并缓存最近一次成功获取的云端规则；
  * 修改规则只需更新云端 JSON，不需要重新构建/安装 APK。
  */
 data class CompositePaymentRule(
@@ -13,6 +13,28 @@ data class CompositePaymentRule(
     val allOf: List<String>,
     val anchor: String? = null,
     val clearMerchant: Boolean = false,
+)
+
+/** 云端自动分类规则：命中 keywords 后，把快记面板预选到 BeeCount 中对应的分类。 */
+data class PaymentCategoryRule(
+    val category: String,
+    val keywords: List<String>,
+    val kind: String = "expense",
+    val aliases: List<String> = emptyList(),
+    val excludeKeywords: List<String> = emptyList(),
+)
+
+/**
+ * 云端时段细分规则：例如先识别为“餐饮”后，再按交易时间选择“早餐/午餐/晚餐/夜宵”。
+ * start / end 使用 HH:mm；start > end 表示跨午夜（如 21:30–04:59）。
+ */
+data class PaymentTimeCategoryRule(
+    val whenCategory: String,
+    val category: String,
+    val start: String,
+    val end: String,
+    val kind: String = "expense",
+    val aliases: List<String> = emptyList(),
 )
 
 data class PaymentRules(
@@ -28,6 +50,8 @@ data class PaymentRules(
     val merchantBlacklist: Set<String>,
     val merchantBadSubstrings: List<String>,
     val tradeNoLabels: List<String>,
+    val categoryRules: List<PaymentCategoryRule> = emptyList(),
+    val timeCategoryRules: List<PaymentTimeCategoryRule> = emptyList(),
 ) {
     val allAmountLabels: List<String>
         get() = (strongAmountLabels + otherAmountLabels).sortedByDescending { it.length }
@@ -50,6 +74,8 @@ data class PaymentRules(
             merchantBlacklist = emptySet(),
             merchantBadSubstrings = emptyList(),
             tradeNoLabels = emptyList(),
+            categoryRules = emptyList(),
+            timeCategoryRules = emptyList(),
         )
     }
 }

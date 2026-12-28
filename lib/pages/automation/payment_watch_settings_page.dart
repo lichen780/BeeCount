@@ -318,11 +318,11 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
             const SizedBox(height: 8),
             Text(
               t(
-                '所有识别规则（成功词、拒绝词、金额标签、组合规则、OCR 状态前缀、金额噪声词、商户标签/黑名单、交易号标签）都只从云端 JSON 获取，'
+                '所有识别规则（成功词、拒绝词、金额标签、组合规则、OCR 状态前缀、金额噪声词、商户标签/黑名单、交易号标签、自动分类规则）都只从云端 JSON 获取，'
                 'APK 不内置任何本地规则。首次使用或更换地址后需联网更新一次；断网时继续使用上次成功获取的云端缓存。'
                 '下方地址可换成你自己的固定地址（如 GitHub Raw）。',
                 'All recognition rules (success/reject markers, amount labels, composite rules, OCR status prefixes, '
-                'amount noise words, merchant labels/blacklist and trade-number labels) are fetched only from a cloud JSON file; the APK contains no built-in rules. '
+                'amount noise words, merchant labels/blacklist, trade-number labels and auto-category rules) are fetched only from a cloud JSON file; the APK contains no built-in rules. '
                 'An initial online update is required; offline use keeps the last successfully fetched cloud cache. '
                 'You can replace the URL below with your own stable URL (e.g. GitHub Raw).',
               ),
@@ -334,7 +334,8 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
               '$sourceText · '
               '${t('成功词', 'success')} ${_rulesStatus['successMarkerCount'] ?? '-'} · '
               '${t('拒绝词', 'reject')} ${_rulesStatus['rejectMarkerCount'] ?? '-'} · '
-              '${t('组合规则', 'composite')} ${_rulesStatus['compositeRuleCount'] ?? '-'}',
+              '${t('组合规则', 'composite')} ${_rulesStatus['compositeRuleCount'] ?? '-'} · '
+              '${t('分类规则', 'category')} ${_rulesStatus['categoryRuleCount'] ?? '-'}',
               style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
             ),
             Text(

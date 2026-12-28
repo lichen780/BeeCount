@@ -47,6 +47,7 @@ class PaymentQuickRecordOverlay(
     private val candidate: PaymentCandidate,
     private val detectedAtMs: Long,
     private val sourceLabel: String = "节点识别",
+    private val rules: PaymentRules = PaymentRules.EMPTY,
     private val loadError: String? = null,
     private val onSaved: (summary: String) -> Unit,
     private val onDismissed: () -> Unit,
@@ -119,12 +120,40 @@ class PaymentQuickRecordOverlay(
     private var categoryPickerParentId: Long? = null
 
     private var selectedType = "expense"
-    private var selectedExpenseCategoryId: Long? = data?.lastExpenseCategoryId
-    private var selectedIncomeCategoryId: Long? = data?.lastIncomeCategoryId
+    private val happenedAtMs = resolveHappenedAtMs(candidate.rawText, detectedAtMs)
+    private val autoExpenseCategory = PaymentCategoryMatcher.match(
+        data?.categories.orEmpty(),
+        candidate,
+        rules,
+        kind = "expense",
+    )?.let {
+        PaymentCategoryMatcher.refineByTime(
+            data?.categories.orEmpty(),
+            it,
+            happenedAtMs,
+            rules,
+            kind = "expense",
+        )
+    }
+    private val autoIncomeCategory = PaymentCategoryMatcher.match(
+        data?.categories.orEmpty(),
+        candidate,
+        rules,
+        kind = "income",
+    )?.let {
+        PaymentCategoryMatcher.refineByTime(
+            data?.categories.orEmpty(),
+            it,
+            happenedAtMs,
+            rules,
+            kind = "income",
+        )
+    }
+    private var selectedExpenseCategoryId: Long? = autoExpenseCategory?.categoryId ?: data?.lastExpenseCategoryId
+    private var selectedIncomeCategoryId: Long? = autoIncomeCategory?.categoryId ?: data?.lastIncomeCategoryId
     private var selectedAccountId: Long? = data?.lastAccountId
     private var selectedLedgerId: Long = data?.selectedLedgerId ?: 0L
 
-    private val happenedAtMs = resolveHappenedAtMs(candidate.rawText, detectedAtMs)
     private val autoDismiss = Runnable { dismiss(notifyDismissed = true) }
 
     private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener { updateImeOffset() }

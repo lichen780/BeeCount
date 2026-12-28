@@ -358,6 +358,22 @@ open class PaymentWatchService : AccessibilityService() {
         }
 
         val ledgerName = data?.ledgers?.firstOrNull { it.id == data.selectedLedgerId }?.name ?: "-"
+        val detectedAtMs = System.currentTimeMillis()
+        val happenedAtMs = PaymentQuickRecordOverlay.resolveHappenedAtMs(candidate.rawText, detectedAtMs)
+        val autoCategory = data?.let { d ->
+            PaymentCategoryMatcher.match(d.categories, candidate, rules)?.let { base ->
+                PaymentCategoryMatcher.refineByTime(d.categories, base, happenedAtMs, rules)
+            }
+        }
+        dlog(
+            "分类",
+            if (autoCategory != null) {
+                val timeHint = autoCategory.timeRule?.let { "，${it.start}–${it.end} 时段" }.orEmpty()
+                "自动分类=${autoCategory.categoryName}（命中「${autoCategory.keyword}」$timeHint）"
+            } else {
+                "未命中自动分类规则，沿用上次分类"
+            }
+        )
         val sourceLabel = if (source == "OCR") "OCR识别" else "节点识别"
         dlog(
             "弹窗",
@@ -371,8 +387,9 @@ open class PaymentWatchService : AccessibilityService() {
             context = this,
             data = data,
             candidate = candidate,
-            detectedAtMs = System.currentTimeMillis(),
+            detectedAtMs = detectedAtMs,
             sourceLabel = sourceLabel,
+            rules = rules,
             loadError = loadResult.error,
             onSaved = { summary ->
                 quickOverlay = null

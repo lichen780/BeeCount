@@ -8,6 +8,7 @@ import '../../../category/category_manage_page.dart';
 import '../../../../providers.dart';
 import '../../../../utils/format_money.dart';
 import '../bindings/analytics_data.dart';
+import 'analytics_calendar.dart';
 import 'analytics_ranking.dart';
 import 'analytics_trend.dart';
 
@@ -187,6 +188,7 @@ class AnalyticsContent extends ConsumerWidget {
       if (foreign > 0)
         Text(l.statsConvertedFootnote(base),
             style: TextStyle(fontSize: 10, color: theme.hintColor)),
+      if (scope == 'month') AnalyticsMonthCalendar(month: month),
       if (data.empty)
         BeeSurface(
             child: BeeEmptyState(

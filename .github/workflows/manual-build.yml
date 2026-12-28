@@ -1,25 +1,25 @@
-name: Manual Build
+name: 手动构建
 
 on:
   workflow_dispatch:
     inputs:
       build_android:
-        description: "构建 Android APK（arm64-v8a）"
+        description: "构建安卓 APK（arm64-v8a）"
         type: boolean
         default: true
       build_ios:
-        description: "构建 iOS 无签名 Runner.app"
+        description: "构建苹果未签名应用（Runner.app）"
         type: boolean
         default: false
       android_flavor:
-        description: "Android 构建风味（dev=测试包，prod=正式包）"
+        description: "安卓构建类型（测试版 dev / 正式版 prod）"
         type: choice
         options:
           - dev
           - prod
         default: dev
       rules_proxy:
-        description: "规则 JSON 的 GitHub 加速代理"
+        description: "识别规则 JSON 的 GitHub 加速代理"
         type: choice
         options:
           - "https://gh-proxy.com"
@@ -49,42 +49,44 @@ jobs:
       - name: 至少选择一个平台
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_android != true && inputs.build_ios != true }}
         run: |
-          echo "::error::请至少勾选 Android 或 iOS 其中一个平台。"
+          echo "::error::请至少勾选安卓或苹果其中一个平台。"
           exit 1
 
   android:
-    name: Android APK (${{ inputs.android_flavor || 'dev' }})
+    name: "安卓 APK（${{ inputs.android_flavor == 'prod' && '正式版' || '测试版' }}）"
     needs: [check]
     if: ${{ github.event_name == 'push' || inputs.build_android == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    permissions:
+      contents: write
     steps:
-      - name: Checkout
+      - name: 拉取代码
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: 安装 Java 17
         uses: actions/setup-java@v4
         with:
           distribution: zulu
           java-version: "17"
 
-      - name: Setup Android SDK
+      - name: 安装安卓 SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install locked Android build tools
+      - name: 安装固定版本安卓构建工具
         run: sdkmanager --install "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.0.12077973"
 
-      - name: Setup Flutter
+      - name: 安装 Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
 
-      - name: Install Dart dependencies
+      - name: 安装 Dart 依赖
         run: flutter pub get
 
-      - name: Build arm64 release APK
+      - name: 构建 arm64 Release APK
         env:
           BEECOUNT_APK_ABI: arm64-v8a
           ANDROID_FLAVOR: ${{ inputs.android_flavor || 'dev' }}
@@ -106,25 +108,67 @@ jobs:
             --dart-define=GIT_COMMIT="${GITHUB_SHA}" \
             --dart-define=BUILD_TIME="$(date -u +%Y%m%d)"
 
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: beecount-android-${{ inputs.android_flavor || 'dev' }}-${{ github.sha }}
-          path: build/app/outputs/flutter-apk/*.apk
-          if-no-files-found: error
-          retention-days: 14
+      - name: 发布安卓 APK 到 GitHub 发布页（直接下载 APK）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FLAVOR: ${{ inputs.android_flavor || 'dev' }}
+        run: |
+          set -euo pipefail
+          APK_PATH="$(ls -t build/app/outputs/flutter-apk/*.apk | head -n 1)"
+          if [ -z "$APK_PATH" ] || [ ! -f "$APK_PATH" ]; then
+            echo "::error::未找到构建生成的 APK 文件"
+            exit 1
+          fi
+
+          if [ "$FLAVOR" = "prod" ]; then
+            TAG="android-prod"
+            TITLE="蜜蜂记账 安卓正式版 APK"
+            ASSET_NAME="蜜蜂记账-安卓正式版.apk"
+            PRE_FLAG=""
+            FLAVOR_CN="正式版"
+          else
+            TAG="android-dev"
+            TITLE="蜜蜂记账 安卓测试版 APK"
+            ASSET_NAME="蜜蜂记账-安卓测试版.apk"
+            PRE_FLAG="--prerelease"
+            FLAVOR_CN="测试版"
+          fi
+
+          TMP_DIR="$(mktemp -d)"
+          cp "$APK_PATH" "$TMP_DIR/$ASSET_NAME"
+          NOTES="$(printf '安卓 APK（%s）\n\n- 提交：%s\n- 构建时间：%s\n- 架构：arm64-v8a\n- 下载方式：点击下方 APK 文件直接下载' "$FLAVOR_CN" "$GITHUB_SHA" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" --title "$TITLE" --notes "$NOTES" $PRE_FLAG --target "$GITHUB_SHA"
+          fi
+          gh release upload "$TAG" "$TMP_DIR/$ASSET_NAME" --clobber
+
+          ENCODED_NAME="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$ASSET_NAME")"
+          DOWNLOAD_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ENCODED_NAME}"
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          {
+            echo "### 安卓 APK 已发布"
+            echo ""
+            echo "[点击直接下载：${ASSET_NAME}](${DOWNLOAD_URL})"
+            echo ""
+            echo "发布页：${RELEASE_URL}"
+            echo ""
+            echo "GitHub Actions 的 Artifacts 会自动压缩成 zip，因此安卓包改为发布到 Releases，直接下载就是 .apk 文件。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   ios:
-    name: iOS (unsigned)
+    name: 苹果应用（未签名）
     needs: [check]
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_ios == true }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout
+      - name: 拉取代码
         uses: actions/checkout@v4
 
-      - name: Select latest Xcode
+      - name: 选择最新 Xcode
         run: |
           LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$LATEST_XCODE" ]; then
@@ -132,22 +176,22 @@ jobs:
           fi
           xcodebuild -version
 
-      - name: Setup Flutter
+      - name: 安装 Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
 
-      - name: Install Dart dependencies
+      - name: 安装 Dart 依赖
         run: flutter pub get
 
-      - name: Install CocoaPods dependencies
+      - name: 安装 CocoaPods 依赖
         run: |
           cd ios
           pod install
 
-      - name: Build unsigned iOS app
+      - name: 构建未签名 iOS 应用
         run: |
           set -euo pipefail
           SHORT_SHA="${GITHUB_SHA::7}"
@@ -157,16 +201,16 @@ jobs:
             --dart-define=GIT_COMMIT="${GITHUB_SHA}" \
             --dart-define=BUILD_TIME="$(date -u +%Y%m%d)"
 
-      - name: Package unsigned Runner.app
+      - name: 打包未签名 Runner.app
         run: |
           set -euo pipefail
           cd build/ios/iphoneos
-          ditto -c -k --keepParent Runner.app "BeeCount-ios-unsigned-${GITHUB_SHA::7}.zip"
+          ditto -c -k --keepParent Runner.app "蜜蜂记账-苹果未签名-${GITHUB_SHA::7}.zip"
 
-      - name: Upload unsigned iOS app
+      - name: 上传苹果未签名构建产物
         uses: actions/upload-artifact@v4
         with:
-          name: beecount-ios-unsigned-${{ github.sha }}
-          path: build/ios/iphoneos/BeeCount-ios-unsigned-*.zip
+          name: 蜜蜂记账-苹果未签名-${{ github.sha }}
+          path: build/ios/iphoneos/蜜蜂记账-苹果未签名-*.zip
           if-no-files-found: error
           retention-days: 14

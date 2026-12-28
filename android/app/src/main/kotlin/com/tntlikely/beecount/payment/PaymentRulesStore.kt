@@ -93,6 +93,8 @@ object PaymentRulesStore {
             "successMarkerCount" to rules.successMarkers.size,
             "rejectMarkerCount" to rules.rejectMarkers.size,
             "compositeRuleCount" to rules.compositeRules.size,
+            "categoryRuleCount" to rules.categoryRules.size,
+            "timeCategoryRuleCount" to rules.timeCategoryRules.size,
             "message" to (p.getString(KEY_LAST_MESSAGE, null) ?: ""),
         )
     }
@@ -149,7 +151,7 @@ object PaymentRulesStore {
                 .putString(KEY_LAST_MESSAGE, "已更新规则 v${parsed.version}")
                 .apply()
             cachedRules = parsed
-            Log.i(TAG, "已从云端更新识别规则: v${parsed.version}, success=${parsed.successMarkers.size}, composite=${parsed.compositeRules.size}")
+            Log.i(TAG, "已从云端更新识别规则: v${parsed.version}, success=${parsed.successMarkers.size}, composite=${parsed.compositeRules.size}, category=${parsed.categoryRules.size}, timeCategory=${parsed.timeCategoryRules.size}")
             status(appContext).toMutableMap().apply {
                 put("ok", true)
                 put("message", "已更新规则 v${parsed.version}")
@@ -212,6 +214,8 @@ object PaymentRulesStore {
         val merchantBlacklist = stringList(obj.optJSONArray("merchantBlacklist"))?.toSet() ?: emptySet()
         val merchantBad = stringList(obj.optJSONArray("merchantBadSubstrings")) ?: emptyList()
         val tradeNoLabels = stringList(obj.optJSONArray("tradeNoLabels")) ?: emptyList()
+        val categoryRules = parseCategoryRules(obj.optJSONArray("categoryRules")) ?: emptyList()
+        val timeCategoryRules = parseTimeCategoryRules(obj.optJSONArray("timeCategoryRules")) ?: emptyList()
 
         return PaymentRules(
             version = version,
@@ -226,7 +230,63 @@ object PaymentRulesStore {
             merchantBlacklist = merchantBlacklist,
             merchantBadSubstrings = merchantBad.distinctBy { it.lowercase() },
             tradeNoLabels = tradeNoLabels.distinctBy { it.lowercase() },
+            categoryRules = categoryRules,
+            timeCategoryRules = timeCategoryRules,
         )
+    }
+
+    private fun parseTimeCategoryRules(arr: JSONArray?): List<PaymentTimeCategoryRule>? {
+        if (arr == null) return null
+        val out = ArrayList<PaymentTimeCategoryRule>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val whenCategory = o.optString("whenCategory").trim()
+            val category = o.optString("category").trim()
+            val start = o.optString("start").trim()
+            val end = o.optString("end").trim()
+            if (whenCategory.isEmpty() || category.isEmpty() || start.isEmpty() || end.isEmpty()) continue
+            val kind = o.optString("kind", "expense").trim().lowercase()
+                .let { if (it == "income") "income" else "expense" }
+            val aliases = stringList(o.optJSONArray("aliases"))?.filter { it.isNotBlank() } ?: emptyList()
+            out.add(
+                PaymentTimeCategoryRule(
+                    whenCategory = whenCategory,
+                    category = category,
+                    start = start,
+                    end = end,
+                    kind = kind,
+                    aliases = aliases.distinctBy { it.lowercase() },
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseCategoryRules(arr: JSONArray?): List<PaymentCategoryRule>? {
+        if (arr == null) return null
+        val out = ArrayList<PaymentCategoryRule>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val category = o.optString("category").trim()
+            val keywords = stringList(o.optJSONArray("keywords"))
+                ?.filter { it.isNotBlank() }
+                ?: continue
+            if (category.isEmpty() || keywords.isEmpty()) continue
+            val kind = o.optString("kind", "expense").trim().lowercase()
+                .let { if (it == "income") "income" else "expense" }
+            val aliases = stringList(o.optJSONArray("aliases"))?.filter { it.isNotBlank() } ?: emptyList()
+            val exclude = stringList(o.optJSONArray("excludeKeywords"))?.filter { it.isNotBlank() } ?: emptyList()
+            out.add(
+                PaymentCategoryRule(
+                    category = category,
+                    keywords = keywords.distinctBy { it.lowercase() },
+                    kind = kind,
+                    aliases = aliases.distinctBy { it.lowercase() },
+                    excludeKeywords = exclude.distinctBy { it.lowercase() },
+                )
+            )
+        }
+        return out
     }
 
     private fun parseCompositeRules(arr: JSONArray?): List<CompositePaymentRule>? {
