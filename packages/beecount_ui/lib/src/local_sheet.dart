@@ -63,7 +63,7 @@ class BeeLocalSheet extends StatelessWidget {
                                     color: BeeCardTheme.of(context).overlay,
                                     clipBehavior: Clip.antiAlias,
                                     borderRadius: const BorderRadius.vertical(
-                                        top: Radius.circular(25)),
+                                        top: Radius.circular(30)),
                                     child: BeeSheet(
                                         title: title,
                                         onClose: onClose,

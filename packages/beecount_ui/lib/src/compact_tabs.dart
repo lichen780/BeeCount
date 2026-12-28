@@ -28,7 +28,7 @@ class BeeCompactTabs<T> extends StatelessWidget {
           key: const ValueKey('compact-tab-track'),
           height: trackHeight,
           decoration: BoxDecoration(
-              color: colors.soft, borderRadius: BorderRadius.circular(11)),
+              color: colors.soft, borderRadius: BorderRadius.circular(16)),
         ),
         Row(children: [
           for (final item in items)
@@ -41,7 +41,7 @@ class BeeCompactTabs<T> extends StatelessWidget {
                   child: InkWell(
                     splashFactory: NoSplash.splashFactory,
                     highlightColor: Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(14),
                     onTap: item.enabled && onChanged != null
                         ? () => onChanged!(item.value)
                         : null,
@@ -54,7 +54,7 @@ class BeeCompactTabs<T> extends StatelessWidget {
                           color: item.value == value
                               ? colors.surface
                               : Colors.transparent,
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(13),
                           boxShadow: item.value == value
                               ? const [
                                   BoxShadow(

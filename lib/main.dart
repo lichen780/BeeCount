@@ -467,56 +467,12 @@ class MainApp extends ConsumerWidget {
 
     final primary = ref.watch(displaySkinPrimaryColorProvider);
     final platform = Theme.of(context).platform; // 当前平台
-    final base = BeeTheme.lightTheme(platform: platform);
-    final baseTextTheme = base.textTheme;
-
-    // ⭐ 亮色主题
-    final theme = base.copyWith(
-      textTheme: baseTextTheme,
-      colorScheme: base.colorScheme.copyWith(primary: primary),
-      primaryColor: primary,
-      scaffoldBackgroundColor: Colors.white,
-      listTileTheme: ListTileThemeData(
-        dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        iconColor: const Color(0xFF111827),
-      ),
-      dialogTheme: base.dialogTheme.copyWith(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        titleTextStyle: baseTextTheme.titleMedium?.copyWith(
-            color: const Color(0xFF111827), fontWeight: FontWeight.w600),
-        contentTextStyle:
-            baseTextTheme.bodyMedium?.copyWith(color: const Color(0xFF6B7280)),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          foregroundColor: primary,
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: primary,
-          foregroundColor: Colors.white,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      ),
-      floatingActionButtonTheme: base.floatingActionButtonTheme.copyWith(
-        backgroundColor: primary,
-        foregroundColor: Colors.white,
-      ),
-      bottomNavigationBarTheme: base.bottomNavigationBarTheme.copyWith(
-        selectedItemColor: primary,
-        type: BottomNavigationBarType.fixed,
-      ),
-      cardTheme: base.cardTheme.copyWith(
-        color: Colors.white,
-        elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        margin: EdgeInsets.zero,
-      ),
-    );
+    // 全局 Miuix 风格主题：BeeTheme 负责基础配色与组件默认值，
+    // applyBeeCardTheme 统一大圆角卡片、胶囊控件、输入框与弹窗样式。
+    final lightBase = BeeTheme.lightTheme(platform: platform, primary: primary);
+    final theme = applyBeeCardTheme(lightBase);
+    final darkTheme = applyBeeCardTheme(
+        BeeTheme.darkTheme(platform: platform, primary: primary));
     // Clamp 系统字体缩放，避免部分设备设置 1.5+ 造成 UI 溢出
     final media = MediaQuery.of(context);
     // init font scale persistence
@@ -535,14 +491,8 @@ class MainApp extends ConsumerWidget {
         onGenerateTitle: (context) => AppLocalizations.of(context).appTitle,
         scrollBehavior: const NoGlowScrollBehavior(),
         debugShowCheckedModeBanner: false,
-        theme: applyBeeCardTheme(theme),
-        darkTheme:
-            applyBeeCardTheme(BeeTheme.darkTheme(platform: platform).copyWith(
-          colorScheme: BeeTheme.darkTheme(platform: platform)
-              .colorScheme
-              .copyWith(primary: primary),
-          primaryColor: primary,
-        )), // ⭐ 暗黑主题（使用动态主题色）
+        theme: theme,
+        darkTheme: darkTheme, // ⭐ 暗黑主题（使用动态主题色）
         themeMode: ref.watch(themeModeProvider), // ⭐ 使用 provider 支持手动切换
         localizationsDelegates: const [
           AppLocalizations.delegate,

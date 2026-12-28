@@ -27,12 +27,12 @@ Future<T?> showBeeContextMenu<T>(BuildContext context,
           overlay.size.width - point.dx, overlay.size.height - point.dy),
       color: BeeCardTheme.of(context).overlay,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       items: items
           .map((item) => PopupMenuItem<T>(
               value: item.value,
               enabled: item.enabled,
-              height: 44,
+              height: 46,
               child: Row(children: [
                 if (item.icon != null) ...[
                   SizedBox(
@@ -112,13 +112,13 @@ class BeeToast extends StatelessWidget {
         liveRegion: true,
         child: Material(
             color: dark ? const Color(0xfff0f1ed) : const Color(0xff262829),
-            borderRadius: BorderRadius.circular(14),
-            elevation: 4,
+            borderRadius: BorderRadius.circular(20),
+            elevation: 0,
             shadowColor: Colors.black26,
             child: Container(
-                constraints: const BoxConstraints(minHeight: 44, maxWidth: 340),
+                constraints: const BoxConstraints(minHeight: 46, maxWidth: 340),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   if (tone == BeeTone.busy)
                     SizedBox(

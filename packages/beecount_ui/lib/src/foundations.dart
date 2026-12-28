@@ -3,62 +3,32 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import '../beecount_ui.dart';
 
+/// Miuix-inspired geometry: soft large-radius cards, pill controls and flat surfaces.
 abstract final class BeeUiTokens {
-  static const pageInset = 17.0;
-  static const cardRadius = 22.0;
-  static const controlRadius = 13.0;
-  static const buttonRadius = 15.0;
-  static const sheetRadius = 25.0;
-  static const touchTarget = 44.0;
+  static const pageInset = 16.0;
+  static const cardRadius = 24.0;
+  static const controlRadius = 18.0;
+  static const buttonRadius = 22.0;
+  static const sheetRadius = 30.0;
+  static const touchTarget = 46.0;
   static const spaces = [4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 24.0, 32.0];
 }
 
 /// Theme is assembled by the host; semantic tag/finance colors stay independent.
 ThemeData beeTheme(
     {Brightness brightness = Brightness.light,
-    Color accent = const Color(0xfffacb16)}) {
-  final cards = BeeCardTheme.fromBrightness(brightness);
+    Color accent = const Color(0xff3482ff)}) {
   final scheme = ColorScheme.fromSeed(seedColor: accent, brightness: brightness)
       .copyWith(
-          surface: cards.surface,
-          outlineVariant: cards.divider,
-          onSurface: brightness == Brightness.light
-              ? const Color(0xff262829)
-              : const Color(0xffe5e7eb),
           primary: accent,
           onPrimary:
               ThemeData.estimateBrightnessForColor(accent) == Brightness.light
-                  ? const Color(0xff262829)
+                  ? const Color(0xff15171a)
                   : Colors.white);
-  return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: cards.canvas,
-      progressIndicatorTheme: ProgressIndicatorThemeData(
-          color: accent,
-          linearTrackColor: cards.soft,
-          circularTrackColor: cards.soft,
-          refreshBackgroundColor: cards.surface),
-      appBarTheme: AppBarTheme(
-          backgroundColor: cards.canvas, surfaceTintColor: Colors.transparent),
-      navigationBarTheme: NavigationBarThemeData(
-          backgroundColor: cards.surface,
-          indicatorColor: accent.withValues(alpha: .16)),
-      extensions: [cards],
-      dividerColor: cards.divider,
-      dividerTheme: DividerThemeData(color: cards.divider, thickness: .6),
-      inputDecorationTheme: InputDecorationTheme(
-          labelStyle: TextStyle(color: scheme.onSurfaceVariant),
-          floatingLabelStyle:
-              TextStyle(color: Color.lerp(accent, scheme.onSurface, .6)),
-          filled: true,
-          fillColor: cards.soft,
-          border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(13),
-              borderSide: BorderSide.none)),
-      textTheme: ThemeData(brightness: brightness)
-          .textTheme
-          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface));
+  final base = ThemeData(useMaterial3: true, brightness: brightness);
+  final text = base.textTheme.apply(
+      bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+  return applyBeeCardTheme(base.copyWith(colorScheme: scheme, textTheme: text));
 }
 
 enum BeeButtonKind { primary, secondary, quiet, danger }
@@ -101,17 +71,17 @@ class BeeButton extends StatelessWidget {
                 iconColor: fg,
                 disabledIconColor:
                     loading ? fg : scheme.onSurface.withValues(alpha: .35),
-                minimumSize: const Size(44, 44),
+                minimumSize: const Size(46, 46),
                 disabledBackgroundColor:
                     loading ? bg : BeeCardTheme.of(context).soft,
                 disabledForegroundColor:
                     loading ? fg : scheme.onSurface.withValues(alpha: .35),
                 textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontSize: compact ? 11 : 13, fontWeight: FontWeight.w500),
+                    fontSize: compact ? 12 : 14, fontWeight: FontWeight.w600),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15))),
+                    borderRadius: BorderRadius.circular(BeeUiTokens.buttonRadius))),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (loading)
                 SizedBox(
@@ -193,33 +163,37 @@ class BeeField extends StatelessWidget {
           maxLength: maxLength,
           maxLines: maxLines,
           minLines: minLines,
-          style: textStyle ?? const TextStyle(fontSize: 13),
+          style: textStyle ?? const TextStyle(fontSize: 15),
           decoration: InputDecoration(
               prefixIcon: prefixIcon,
               suffixIcon: suffixIcon,
               labelText: showLabel ? label : null,
               floatingLabelBehavior: FloatingLabelBehavior.always,
               labelStyle: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
               floatingLabelStyle: TextStyle(
                   fontSize: 12,
+                  fontWeight: FontWeight.w500,
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
               contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               hintText: hint,
               helperText: helper,
               errorText: error,
               filled: true,
               fillColor: BeeCardTheme.of(context).soft,
               enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
+                  borderSide: BorderSide.none),
+              disabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
                   borderSide: BorderSide.none),
               focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(13),
+                  borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
                   borderSide: BorderSide(
                       color: Theme.of(context).colorScheme.primary,
-                      width: 1.2)))));
+                      width: 1.5)))));
 }
 
 class BeeSegment<T> {
@@ -280,12 +254,12 @@ class BeeSegmented<T> extends StatelessWidget {
                           : Colors.transparent,
                       elevation: dense && item.value == value ? 1 : 0,
                       shadowColor: Colors.black12,
-                      borderRadius: BorderRadius.circular(9),
+                      borderRadius: BorderRadius.circular(15),
                       child: InkWell(
                           splashFactory: NoSplash.splashFactory,
                           highlightColor: Colors.transparent,
                           onTap: enabled ? () => onChanged!(item.value) : null,
-                          borderRadius: BorderRadius.circular(9),
+                          borderRadius: BorderRadius.circular(15),
                           child: ConstrainedBox(
                               constraints:
                                   BoxConstraints(minHeight: dense ? 34 : 44),
@@ -328,7 +302,7 @@ class BeeSegmented<T> extends StatelessWidget {
         return DecoratedBox(
             decoration: BoxDecoration(
                 color: BeeCardTheme.of(context).soft,
-                borderRadius: BorderRadius.circular(13)),
+                borderRadius: BorderRadius.circular(18)),
             child: Padding(
                 padding: const EdgeInsets.all(4),
                 child: equal
@@ -365,18 +339,20 @@ class BeeMenuRow extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           child: Container(
-              constraints: const BoxConstraints(minHeight: 53),
+              constraints: const BoxConstraints(minHeight: 58),
               decoration: BoxDecoration(
+                  color: selected ? BeeCardTheme.of(context).soft : null,
+                  borderRadius: BorderRadius.circular(16),
                   border: divider
                       ? Border(
                           bottom: BorderSide(
-                              color: Theme.of(context).dividerColor, width: .6))
+                              color: Theme.of(context).dividerColor, width: .8))
                       : null),
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
               child: Row(children: [
                 if (leading != null) ...[
                   SizedBox(width: 28, child: leading!),
-                  const SizedBox(width: 10)
+                  const SizedBox(width: 12)
                 ],
                 Expanded(
                     child: Column(
@@ -385,15 +361,22 @@ class BeeMenuRow extends StatelessWidget {
                         children: [
                       Text(title,
                           style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w500,
+                              height: 1.3,
                               color: danger
                                   ? Theme.of(context).colorScheme.error
-                                  : null)),
-                      if (subtitle != null)
+                                  : Theme.of(context).colorScheme.onSurface)),
+                      if (subtitle != null) ...[
+                        const SizedBox(height: 2),
                         Text(subtitle!,
                             style: TextStyle(
-                                fontSize: 11,
-                                color: Theme.of(context).hintColor)),
+                                fontSize: 12,
+                                height: 1.35,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant)),
+                      ]
                     ])),
                 const SizedBox(width: 8),
                 if (trailing != null)
@@ -401,7 +384,9 @@ class BeeMenuRow extends StatelessWidget {
                 else if (selected)
                   const BeeLineIcon('Check', size: 18)
                 else if (onTap != null)
-                  const BeeLineIcon('ChevronRight', size: 16),
+                  const BeeLineIcon('ChevronRight',
+                      size: 17,
+                      color: Color(0xff9a9aa0)),
               ]))));
 }
 
@@ -411,9 +396,15 @@ class BeeSectionLabel extends StatelessWidget {
   final String label;
   @override
   Widget build(BuildContext context) => Padding(
-      padding: const EdgeInsets.fromLTRB(3, 3, 3, 0),
+      padding: const EdgeInsets.fromLTRB(6, 16, 6, 8),
       child: Text(label,
-          style: TextStyle(fontSize: 11, color: Theme.of(context).hintColor)));
+          style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              letterSpacing: .1,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? const Color(0xff8e93a8)
+                  : const Color(0xff7d849c))));
 }
 
 class BeeSection extends StatelessWidget {
@@ -584,8 +575,8 @@ class BeeProgress extends StatelessWidget {
                     ? value!.clamp(0, 1)
                     : 0,
             semanticsLabel: semanticsLabel ?? label,
-            borderRadius: BorderRadius.circular(4),
-            minHeight: 5)
+            borderRadius: BorderRadius.circular(999),
+            minHeight: 6)
       ]);
 }
 
@@ -630,18 +621,25 @@ class BeeSheet extends StatelessWidget {
                     children: [
                       Center(
                           child: Container(
-                              width: 32,
+                              width: 36,
                               height: 4,
                               decoration: BoxDecoration(
                                   color: sheetTheme.dividerColor,
-                                  borderRadius: BorderRadius.circular(2)))),
+                                  borderRadius: BorderRadius.circular(999)))),
                       Row(children: [
                         Expanded(
                             child: Text(title,
                                 style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600))),
-                        CloseButton(onPressed: onClose)
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -.2))),
+                        CloseButton(
+                            style: IconButton.styleFrom(
+                                backgroundColor: cards.soft,
+                                minimumSize: const Size(36, 36),
+                                maximumSize: const Size(36, 36),
+                                padding: EdgeInsets.zero),
+                            onPressed: onClose)
                       ]),
                       Flexible(child: child),
                       if (footer != null) ...[
@@ -656,7 +654,7 @@ Future<T?> showBeeSheet<T>(BuildContext context,
     {required String title, required Widget child, Widget? footer}) {
   FocusManager.instance.primaryFocus?.unfocus();
   const shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(25)));
+      borderRadius: BorderRadius.vertical(top: Radius.circular(30)));
   return showModalBottomSheet<T>(
       context: context,
       isScrollControlled: true,
@@ -840,51 +838,301 @@ class BeeBottomBar extends StatelessWidget {
 }
 
 /// Shared by the real App and component previews; the source keeps platform typography.
+/// Applies the global Miuix / HyperOS-inspired visual language: neutral canvas,
+/// flat super-rounded cards, pill controls, soft inputs and large left titles.
 ThemeData applyBeeCardTheme(ThemeData source) {
+  final dark = source.brightness == Brightness.dark;
   final cards = BeeCardTheme.fromBrightness(source.brightness);
+  final accent = source.colorScheme.primary;
   final contrast =
-      ThemeData.estimateBrightnessForColor(source.colorScheme.primary) ==
-              Brightness.light
-          ? const Color(0xff25282c)
+      ThemeData.estimateBrightnessForColor(accent) == Brightness.light
+          ? const Color(0xff15171a)
           : Colors.white;
+  final onSurface = dark ? const Color(0xfff5f5f7) : const Color(0xff1c1c1e);
+  final onSurfaceVariant =
+      dark ? const Color(0xff9a9aa1) : const Color(0xff85868c);
+  final disabledSurface = dark ? const Color(0xff2c2c2e) : const Color(0xffe5e5ea);
+  final textTheme = source.textTheme
+      .apply(bodyColor: onSurface, displayColor: onSurface)
+      .copyWith(
+        titleLarge: source.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.3,
+            color: onSurface),
+        titleMedium: source.textTheme.titleMedium
+            ?.copyWith(fontWeight: FontWeight.w600, color: onSurface),
+        bodyMedium: source.textTheme.bodyMedium
+            ?.copyWith(fontSize: 14.5, height: 1.45, color: onSurface),
+        bodyLarge: source.textTheme.bodyLarge
+            ?.copyWith(fontSize: 15.5, height: 1.4, color: onSurface),
+      );
+  final buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(BeeUiTokens.buttonRadius));
+  final inputBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
+      borderSide: BorderSide.none);
+
   return source.copyWith(
+    brightness: source.brightness,
     scaffoldBackgroundColor: cards.canvas,
+    canvasColor: cards.canvas,
+    cardColor: cards.surface,
     dividerColor: cards.divider,
-    dividerTheme:
-        source.dividerTheme.copyWith(color: cards.divider, thickness: .6),
+    hintColor: onSurfaceVariant,
+    disabledColor: onSurface.withValues(alpha: .35),
+    primaryColor: accent,
+    iconTheme: IconThemeData(color: onSurface, size: 24),
+    textTheme: textTheme,
+    dividerTheme: source.dividerTheme.copyWith(
+        color: cards.divider, thickness: 0.8, space: 0.8),
     extensions: [
       ...source.extensions.values.where((e) => e is! BeeCardTheme),
       cards
     ],
     colorScheme: source.colorScheme.copyWith(
-        surface: cards.surface,
+        primary: accent,
         onPrimary: contrast,
+        secondary: accent,
+        surface: cards.surface,
+        onSurface: onSurface,
+        onSurfaceVariant: onSurfaceVariant,
         secondaryContainer: cards.soft,
-        onSecondaryContainer: source.colorScheme.onSurface,
-        outlineVariant: cards.divider),
-    progressIndicatorTheme: ProgressIndicatorThemeData(
-        color: source.colorScheme.primary,
+        onSecondaryContainer: onSurface,
+        surfaceTint: Colors.transparent,
+        outlineVariant: cards.divider,
+        outline: cards.divider),
+    progressIndicatorTheme: source.progressIndicatorTheme.copyWith(
+        color: accent,
         linearTrackColor: cards.soft,
         circularTrackColor: cards.soft,
         refreshBackgroundColor: cards.surface),
     appBarTheme: source.appBarTheme.copyWith(
         backgroundColor: cards.canvas,
+        foregroundColor: onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
-        centerTitle: false),
-    filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-            backgroundColor: source.colorScheme.primary,
-            foregroundColor: contrast,
-            minimumSize: const Size(44, 44),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(15)))),
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        iconTheme: IconThemeData(color: onSurface, size: 24),
+        titleTextStyle: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.3,
+            color: onSurface),
+        toolbarHeight: 56),
     cardTheme: source.cardTheme.copyWith(
         color: cards.surface,
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))),
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(BeeUiTokens.cardRadius))),
+    filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+            backgroundColor: accent,
+            foregroundColor: contrast,
+            disabledBackgroundColor: accent.withValues(alpha: .35),
+            disabledForegroundColor: contrast.withValues(alpha: .85),
+            elevation: 0,
+            minimumSize: const Size(46, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+            textStyle: const TextStyle(
+                fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: .1),
+            shape: buttonShape)),
+    elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+            backgroundColor: cards.surface,
+            foregroundColor: onSurface,
+            elevation: 0,
+            shadowColor: Colors.transparent,
+            minimumSize: const Size(46, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+            textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            shape: buttonShape)),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+            foregroundColor: onSurface,
+            backgroundColor: cards.surface,
+            side: BorderSide(color: cards.divider),
+            minimumSize: const Size(46, 46),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+            textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            shape: buttonShape)),
+    textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+            foregroundColor: accent,
+            minimumSize: const Size(44, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            textStyle:
+                const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18)))),
+    inputDecorationTheme: source.inputDecorationTheme.copyWith(
+        filled: true,
+        fillColor: cards.soft,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        hintStyle: TextStyle(fontSize: 15, color: onSurfaceVariant),
+        labelStyle: TextStyle(fontSize: 13, color: onSurfaceVariant),
+        floatingLabelStyle: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w500,
+            color: onSurfaceVariant),
+        prefixIconColor: onSurfaceVariant,
+        suffixIconColor: onSurfaceVariant,
+        border: inputBorder,
+        enabledBorder: inputBorder,
+        disabledBorder: inputBorder,
+        errorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
+            borderSide: BorderSide(color: source.colorScheme.error, width: 1.2)),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
+            borderSide: BorderSide(color: accent, width: 1.5)),
+        focusedErrorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(BeeUiTokens.controlRadius),
+            borderSide: BorderSide(color: source.colorScheme.error, width: 1.5))),
+    switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return states.contains(WidgetState.selected)
+                ? accent.withValues(alpha: .35)
+                : disabledSurface;
+          }
+          return states.contains(WidgetState.selected)
+              ? accent
+              : (dark ? const Color(0xff5a5a5e) : const Color(0xffe5e5e7));
+        }),
+        thumbColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return Colors.white.withValues(alpha: .7);
+          }
+          return Colors.white;
+        }),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        overlayColor: WidgetStatePropertyAll(accent.withValues(alpha: .12))),
+    checkboxTheme: CheckboxThemeData(
+        shape: const CircleBorder(),
+        fillColor: WidgetStateProperty.resolveWith<Color?>((states) {
+          if (states.contains(WidgetState.disabled)) {
+            return states.contains(WidgetState.selected)
+                ? accent.withValues(alpha: .35)
+                : disabledSurface;
+          }
+          return states.contains(WidgetState.selected)
+              ? accent
+              : (dark ? const Color(0xff5a5a5e) : const Color(0xffd9d9de));
+        }),
+        checkColor: const WidgetStatePropertyAll(Colors.white),
+        overlayColor: WidgetStatePropertyAll(accent.withValues(alpha: .12))),
+    chipTheme: source.chipTheme.copyWith(
+        brightness: source.brightness,
+        backgroundColor: cards.soft,
+        disabledColor: disabledSurface,
+        selectedColor: accent.withValues(alpha: .14),
+        secondarySelectedColor: accent.withValues(alpha: .14),
+        checkmarkColor: accent,
+        showCheckmark: false,
+        side: BorderSide.none,
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+        labelStyle: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: onSurface)),
     dialogTheme: source.dialogTheme.copyWith(
         backgroundColor: cards.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(25))),
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+        titleTextStyle: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.2,
+            color: onSurface),
+        contentTextStyle: TextStyle(
+            fontSize: 14.5, height: 1.55, color: onSurfaceVariant)),
+    bottomSheetTheme: source.bottomSheetTheme.copyWith(
+        backgroundColor: cards.surface,
+        modalBackgroundColor: cards.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        modalElevation: 0,
+        shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(30)))),
+    listTileTheme: ListTileThemeData(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+        minVerticalPadding: 10,
+        horizontalTitleGap: 12,
+        minLeadingWidth: 24,
+        iconColor: onSurface,
+        textColor: onSurface,
+        titleTextStyle: TextStyle(
+            fontSize: 15.5, fontWeight: FontWeight.w500, height: 1.3, color: onSurface),
+        subtitleTextStyle: TextStyle(
+            fontSize: 12.5, height: 1.4, color: onSurfaceVariant),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+    bottomNavigationBarTheme: source.bottomNavigationBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+        selectedItemColor: accent,
+        unselectedItemColor: onSurfaceVariant,
+        showUnselectedLabels: true,
+        elevation: 0),
+    navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: cards.surface,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: accent.withValues(alpha: .14),
+        elevation: 0,
+        labelTextStyle: WidgetStateProperty.resolveWith<TextStyle?>((states) {
+          final selected = states.contains(WidgetState.selected);
+          return TextStyle(
+              fontSize: 11.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? accent : onSurfaceVariant);
+        }),
+        iconTheme: WidgetStateProperty.resolveWith<IconThemeData?>((states) {
+          final selected = states.contains(WidgetState.selected);
+          return IconThemeData(
+              size: 23, color: selected ? accent : onSurfaceVariant);
+        })),
+    floatingActionButtonTheme: source.floatingActionButtonTheme.copyWith(
+        backgroundColor: accent,
+        foregroundColor: contrast,
+        elevation: 0,
+        focusElevation: 0,
+        hoverElevation: 0,
+        highlightElevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+    tabBarTheme: source.tabBarTheme.copyWith(
+        labelColor: accent,
+        unselectedLabelColor: onSurfaceVariant,
+        indicatorColor: accent,
+        dividerColor: Colors.transparent,
+        indicatorSize: TabBarIndicatorSize.label,
+        labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+        unselectedLabelStyle:
+            const TextStyle(fontSize: 15, fontWeight: FontWeight.w500)),
+    sliderTheme: source.sliderTheme.copyWith(
+        activeTrackColor: accent,
+        inactiveTrackColor: cards.soft,
+        thumbColor: accent,
+        overlayColor: accent.withValues(alpha: .12),
+        trackHeight: 6,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 18)),
+    popupMenuTheme: source.popupMenuTheme.copyWith(
+        color: cards.surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+    snackBarTheme: source.snackBarTheme.copyWith(
+        backgroundColor: dark ? const Color(0xfff2f2f5) : const Color(0xff1c1c1e),
+        actionTextColor: accent,
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        contentTextStyle: TextStyle(
+            fontSize: 14, height: 1.4, color: dark ? onSurface : Colors.white)),
+    textSelectionTheme: source.textSelectionTheme.copyWith(
+        cursorColor: accent,
+        selectionColor: accent.withValues(alpha: .25),
+        selectionHandleColor: accent),
   );
 }

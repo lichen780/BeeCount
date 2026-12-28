@@ -70,24 +70,24 @@ class _BeeSearchFieldState extends State<BeeSearchField> {
                   onChanged: widget.onChanged,
                   onSubmitted: widget.onSubmitted,
                   textInputAction: TextInputAction.search,
-                  style: const TextStyle(fontSize: 13),
+                  style: const TextStyle(fontSize: 15),
                   decoration: InputDecoration(
                       hintText: widget.hint,
                       filled: true,
                       fillColor: BeeCardTheme.of(context).soft,
                       contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 12),
+                          horizontal: 18, vertical: 14),
                       enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(13),
+                          borderRadius: BorderRadius.circular(999),
                           borderSide: BorderSide.none),
                       disabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(13),
+                          borderRadius: BorderRadius.circular(999),
                           borderSide: BorderSide.none),
                       focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(13),
+                          borderRadius: BorderRadius.circular(999),
                           borderSide: BorderSide(
                               color: Theme.of(context).colorScheme.primary,
-                              width: 1.2)),
+                              width: 1.5)),
                       prefixIcon: const Padding(
                           padding: EdgeInsets.all(14),
                           child: BeeLineIcon('Search', size: 18)),
@@ -120,10 +120,10 @@ class BeeToggleRow extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context), cards = BeeCardTheme.of(context);
+    final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
-    final ink = theme.colorScheme.onPrimary;
-    const scale = 36 / 52;
+    final isDark = theme.brightness == Brightness.dark;
+    const scale = 48 / 52;
     return MergeSemantics(
         child: Semantics(
             toggled: value,
@@ -132,15 +132,15 @@ class BeeToggleRow extends StatelessWidget {
                 opacity: onChanged == null ? .4 : 1,
                 child: InkWell(
                     onTap: onChanged == null ? null : () => onChanged!(!value),
-                    borderRadius: BorderRadius.circular(13),
+                    borderRadius: BorderRadius.circular(16),
                     child: Container(
-                        constraints: const BoxConstraints(minHeight: 56),
+                        constraints: const BoxConstraints(minHeight: 58),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
+                            horizontal: 14, vertical: 8),
                         child: Row(children: [
                           if (leading != null) ...[
                             SizedBox(width: 28, child: leading!),
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 12),
                           ],
                           Expanded(
                               child: Column(
@@ -149,19 +149,22 @@ class BeeToggleRow extends StatelessWidget {
                                   children: [
                                 Text(title,
                                     style: const TextStyle(
-                                        fontSize: 14, height: 1.4)),
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.35)),
                                 if (subtitle != null) ...[
                                   const SizedBox(height: 2),
                                   Text(subtitle!,
                                       style: TextStyle(
-                                          fontSize: 11,
-                                          height: 1.5,
-                                          color: theme.hintColor))
+                                          fontSize: 12,
+                                          height: 1.4,
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant))
                                 ]
                               ])),
                           const SizedBox(width: 12),
                           SizedBox(
-                              width: 44,
+                              width: 50,
                               height: 44,
                               child: Center(
                                   child: Transform.scale(
@@ -171,23 +174,18 @@ class BeeToggleRow extends StatelessWidget {
                                           onChanged: onChanged,
                                           materialTapTargetSize:
                                               MaterialTapTargetSize.shrinkWrap,
-                                          trackOutlineWidth:
-                                              WidgetStatePropertyAll(1 / scale),
                                           trackOutlineColor:
-                                              WidgetStatePropertyAll(value
-                                                  ? accent
-                                                  : theme.hintColor),
-                                          trackColor: WidgetStatePropertyAll(
-                                              value ? accent : cards.soft),
-                                          thumbColor:
                                               const WidgetStatePropertyAll(
                                                   Colors.transparent),
-                                          thumbIcon: WidgetStatePropertyAll(
-                                              Icon(Icons.circle,
-                                                  size: 14 / scale,
-                                                  color: value
-                                                      ? ink
-                                                      : theme.hintColor))))))
+                                          trackColor: WidgetStatePropertyAll(
+                                              value
+                                                  ? accent
+                                                  : (isDark
+                                                      ? const Color(0xff5a5a5e)
+                                                      : const Color(0xffe5e5e7))),
+                                          thumbColor:
+                                              const WidgetStatePropertyAll(
+                                                  Colors.white)))))
                         ]))))));
   }
 }
@@ -207,11 +205,12 @@ class BeeCheckTile extends StatelessWidget {
   final ValueChanged<bool>? onChanged;
   @override
   Widget build(BuildContext context) => CheckboxListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-      title: Text(label, style: const TextStyle(fontSize: 14)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+      title: Text(label,
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500)),
       subtitle: subtitle == null
           ? null
-          : Text(subtitle!, style: const TextStyle(fontSize: 11)),
+          : Text(subtitle!, style: const TextStyle(fontSize: 12)),
       value: mixed ? null : value,
       tristate: mixed,
       onChanged: onChanged == null

@@ -52,7 +52,7 @@ class BeeTokens {
   /// - 亮色模式：#FFFFFF (白色)
   /// - 暗黑模式：#2C2C2E (略亮于普通卡片)
   static Color surfaceElevated(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2C2C2E) : Colors.white;
+      BeeCardTheme.of(context).surface;
 
   /// PrimaryHeader 背景色
   /// - 亮色模式：用户选择的主题色
@@ -62,64 +62,63 @@ class BeeTokens {
 
   /// BottomSheet 背景色（金额输入等弹窗）
   /// - 亮色模式：#FFFFFF (白色)
-  /// - 暗黑模式：#000000 (纯黑)
+  /// - 暗黑模式：#1C1C1E (Miuix 深灰卡片)
   static Color surfaceSheet(BuildContext context) =>
-      isDark(context) ? Colors.black : Colors.white;
+      BeeCardTheme.of(context).surface;
 
   /// 键盘按钮背景色
   /// - 亮色模式：#FFFFFF (白色)
-  /// - 暗黑模式：#000000 (纯黑)
+  /// - 暗黑模式：#1C1C1E (Miuix 深灰卡片)
   static Color surfaceKey(BuildContext context) =>
-      isDark(context) ? Colors.black : Colors.white;
+      BeeCardTheme.of(context).surface;
 
   /// 键盘次级按钮背景色（日期、+/-等）
-  /// - 亮色模式：#F5F5F5 (灰100)
+  /// - 亮色模式：#F0F0F0 (浅灰)
   /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceKeySecondary(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2C2C2E) : Colors.grey.shade100;
+      BeeCardTheme.of(context).soft;
 
   /// 禁用按钮背景色
-  /// - 亮色模式：#E0E0E0 (灰300)
-  /// - 暗黑模式：#1C1C1E (更深的灰)
+  /// - 亮色模式：#E5E5EA (灰300)
+  /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceDisabled(BuildContext context) =>
-      isDark(context) ? const Color(0xFF1C1C1E) : Colors.grey.shade300;
+      isDark(context) ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA);
 
   /// 输入框背景色
-  /// - 亮色模式：#F3F4F6 (浅灰)
+  /// - 亮色模式：#EFEFEF (浅灰)
   /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceInput(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2C2C2E) : const Color(0xFFF3F4F6);
+      BeeCardTheme.of(context).soft;
 
   /// 标签/Chip 背景色（未选中状态）
-  /// - 亮色模式：#EEEEEE (灰200)
+  /// - 亮色模式：#EFEFEF (浅灰)
   /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceChip(BuildContext context) =>
-      isDark(context) ? const Color(0xFF2C2C2E) : Colors.grey.shade200;
+      BeeCardTheme.of(context).soft;
 
   /// 胶囊切换器背景色
-  /// - 亮色模式：rgba(0,0,0,0.06) (浅灰透明)
+  /// - 亮色模式：#EFEFEF (浅灰)
   /// - 暗黑模式：#2C2C2E (深灰)
-  static Color surfaceCapsule(BuildContext context) => isDark(context)
-      ? const Color(0xFF2C2C2E)
-      : Colors.black.withValues(alpha: 0.06);
+  static Color surfaceCapsule(BuildContext context) =>
+      BeeCardTheme.of(context).soft;
 
   /// 弹出层/浮层内卡片背景色（如二级分类选择）
   /// - 亮色模式：#FFFFFF (白色)
-  /// - 暗黑模式：#3A3A3C (中灰)
+  /// - 暗黑模式：#1C1C1E (Miuix 深灰卡片)
   static Color surfacePopoverCard(BuildContext context) =>
-      isDark(context) ? const Color(0xFF3A3A3C) : Colors.white;
+      BeeCardTheme.of(context).surface;
 
   /// 分类图标背景色（未选中状态）
-  /// - 亮色模式：#EEEEEE (灰200)
-  /// - 暗黑模式：#48484A (中灰)
+  /// - 亮色模式：#E9E9EB (灰200)
+  /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceCategoryIcon(BuildContext context) =>
-      isDark(context) ? const Color(0xFF48484A) : Colors.grey.shade200;
+      isDark(context) ? const Color(0xFF2C2C2E) : const Color(0xFFE9E9EB);
 
   /// 分类图标背景色 - 浅色版（二级分类用）
-  /// - 亮色模式：#F5F5F5 (灰100)
-  /// - 暗黑模式：#3A3A3C (深灰)
+  /// - 亮色模式：#F0F0F0 (灰100)
+  /// - 暗黑模式：#2C2C2E (深灰)
   static Color surfaceCategoryIconLight(BuildContext context) =>
-      isDark(context) ? const Color(0xFF3A3A3C) : Colors.grey.shade100;
+      BeeCardTheme.of(context).soft;
 
   /// 分类图标颜色（未选中状态）
   /// - 亮色模式：#616161 (灰700)
@@ -147,21 +146,21 @@ class BeeTokens {
   /// - 亮色模式：#111827 (灰900)
   /// - 暗黑模式：#FFFFFF (白色)
   static Color textPrimary(BuildContext context) =>
-      isDark(context) ? Colors.white : const Color(0xFF111827);
+      isDark(context) ? const Color(0xFFF5F5F7) : const Color(0xFF1C1C1E);
 
   /// 次要文字颜色（副标题、说明文字）
-  /// - 亮色模式：rgba(0,0,0,0.54) 即 Colors.black54
+  /// - 亮色模式：#6E6E73 (Miuix 次级文字)
   /// - 暗黑模式：rgba(255,255,255,0.7)
   static Color textSecondary(BuildContext context) => isDark(context)
       ? Colors.white.withValues(alpha: 0.7)
-      : const Color(0x8A000000);
+      : const Color(0xFF6E6E73);
 
   /// 提示文字颜色（placeholder、hint、辅助说明）
-  /// - 亮色模式：#9CA3AF (灰400)
+  /// - 亮色模式：#8E8E93 (Miuix 提示灰)
   /// - 暗黑模式：rgba(255,255,255,0.54)
   static Color textTertiary(BuildContext context) => isDark(context)
       ? Colors.white.withValues(alpha: 0.54)
-      : const Color(0xFF9CA3AF);
+      : const Color(0xFF8E8E93);
 
   /// 禁用文字颜色
   /// - 亮色模式：rgba(0,0,0,0.26)
@@ -179,7 +178,7 @@ class BeeTokens {
   /// - 亮色模式：#3B82F6 (蓝色)
   /// - 暗黑模式：#60A5FA (亮蓝色)
   static Color textLink(BuildContext context) =>
-      isDark(context) ? const Color(0xFF60A5FA) : const Color(0xFF3B82F6);
+      isDark(context) ? const Color(0xFF6EA8FF) : const Color(0xFF3482FF);
 
   /// Header 内主要文字颜色（用于 PrimaryHeader 内的内容）
   /// - 亮色模式：#FFFFFF（在主题色背景上）
@@ -220,30 +219,25 @@ class BeeTokens {
   /// 分割线颜色
   /// - 亮色模式：rgba(0,0,0,0.06)
   /// - 暗黑模式：主题色 30% 透明度
-  static Color divider(BuildContext context) => isDark(context)
-      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.3)
-      : Colors.black.withValues(alpha: 0.06);
+  static Color divider(BuildContext context) =>
+      BeeCardTheme.of(context).divider;
 
   /// 边框颜色（卡片边框）
-  /// - 亮色模式：transparent（使用阴影）
-  /// - 暗黑模式：主题色 30% 透明度
+  /// - 亮色模式：transparent（Miuix 扁平无描边）
+  /// - 暗黑模式：rgba(255,255,255,0.08)
   static Color border(BuildContext context) => isDark(context)
-      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.3)
+      ? Colors.white.withValues(alpha: 0.08)
       : Colors.transparent;
 
   /// 强调边框颜色
-  /// - 亮色模式：rgba(0,0,0,0.12)
-  /// - 暗黑模式：主题色 30% 透明度
-  static Color borderStrong(BuildContext context) => isDark(context)
-      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.3)
-      : Colors.black.withValues(alpha: 0.12);
+  /// - 亮色模式：#E8E8E8
+  /// - 暗黑模式：#38383A
+  static Color borderStrong(BuildContext context) =>
+      BeeCardTheme.of(context).divider;
 
   /// 主题色边框（用于卡片等）
-  /// - 亮色模式：transparent
-  /// - 暗黑模式：主题色 30% 透明度
-  static Color borderThemed(BuildContext context) => isDark(context)
-      ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.3)
-      : Colors.transparent;
+  /// - 保持 Miuix 的扁平表面，不使用彩色描边
+  static Color borderThemed(BuildContext context) => Colors.transparent;
 
   // ========== 卡片边框 Token (Card Border) ==========
 
@@ -470,15 +464,16 @@ class BeeTokens {
   /// - 亮色模式：白色 95% 不透明
   /// - 暗黑模式：深灰 95% 不透明
   static Color tabBarBackground(BuildContext context) => isDark(context)
-      ? const Color(0xFF1C1C1E).withValues(alpha: 0.95)
-      : Colors.white.withValues(alpha: 0.95);
+      ? const Color(0xFF1C1C1E).withValues(alpha: 0.88)
+      : Colors.white.withValues(alpha: 0.88);
 
-  /// 悬浮 Tab 栏阴影
+  /// 悬浮 Tab 栏阴影（Miuix 玻璃胶囊：柔和、低对比）
   static List<BoxShadow> get tabBarShadow => [
         BoxShadow(
-          color: Colors.black.withValues(alpha: 0.08),
-          blurRadius: 20,
-          offset: const Offset(0, 4),
+          color: Colors.black.withValues(alpha: 0.10),
+          blurRadius: 28,
+          spreadRadius: 0,
+          offset: const Offset(0, 8),
         ),
       ];
 
@@ -508,19 +503,16 @@ class BeeTokens {
   // 注意：这些是亮色模式下的值，暗黑模式请使用带 context 的方法
 
   /// 主要文字颜色（亮色模式）
-  static const Color primaryTextStatic = Color(0xFF111827);
+  static const Color primaryTextStatic = Color(0xFF1C1C1E);
 
   /// 次要文字颜色（亮色模式）
-  static const Color secondaryTextStatic = Color(0xFF6B7280);
+  static const Color secondaryTextStatic = Color(0xFF6E6E73);
 
   /// 提示文字颜色（亮色模式）
-  static const Color hintTextStatic = Color(0xFF9CA3AF);
-
-  /// 54% 黑色（亮色模式，兼容 Colors.black54）
-  static const Color black54Static = Color(0x8A000000);
+  static const Color hintTextStatic = Color(0xFF8E8E93);
 
   /// 分割线颜色（亮色模式）
-  static Color get dividerStatic => Colors.black.withValues(alpha: 0.06);
+  static Color get dividerStatic => const Color(0xFFE8E8E8);
 }
 
 // ============================================================================
@@ -543,9 +535,9 @@ class BeeDimens {
 class BeeShadows {
   static List<BoxShadow> card = [
     BoxShadow(
-      color: Colors.black.withValues(alpha: 0.04),
-      blurRadius: 8,
-      offset: const Offset(0, 2),
+      color: Colors.black.withValues(alpha: 0.03),
+      blurRadius: 14,
+      offset: const Offset(0, 4),
     )
   ];
 }

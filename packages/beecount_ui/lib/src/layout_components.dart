@@ -42,7 +42,7 @@ class BeeIconButton extends StatelessWidget {
                         : Colors.transparent,
                     disabledForegroundColor: color.withValues(alpha: .35),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(13))),
+                        borderRadius: BorderRadius.circular(16))),
                 icon: loading
                     ? SizedBox(
                         width: 18,
@@ -125,34 +125,33 @@ class BeeChoiceChip extends StatelessWidget {
   final Widget? leading, trailing;
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(compact ? 10 : 13);
+    final radius = BorderRadius.circular(999);
+    final accent = Theme.of(context).colorScheme.primary;
     final content = Padding(
         padding: EdgeInsets.symmetric(
-            horizontal: compact ? 10 : 12, vertical: compact ? 7 : 10),
+            horizontal: compact ? 12 : 14, vertical: compact ? 7 : 10),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (leading != null) ...[leading!, SizedBox(width: compact ? 5 : 6)],
           if (selected) ...[
-            BeeLineIcon('Check', size: compact ? 12 : 16),
-            const SizedBox(width: 6)
+            BeeLineIcon('Check', size: compact ? 12 : 16, color: accent),
+            const SizedBox(width: 5)
           ],
           Flexible(
               child: Text(label,
                   style: TextStyle(
-                      fontSize: compact ? 11 : 13,
+                      fontSize: compact ? 12 : 14,
                       height: compact ? 1.5 : null,
-                      color: compact && !selected
-                          ? Theme.of(context).hintColor
-                          : null))),
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? accent
+                          : compact
+                              ? Theme.of(context).colorScheme.onSurfaceVariant
+                              : Theme.of(context).colorScheme.onSurface))),
           if (trailing != null) ...[const SizedBox(width: 5), trailing!],
         ]));
-    final shape = RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(
-            color: selected
-                ? Theme.of(context).colorScheme.primary
-                : Colors.transparent));
+    final shape = RoundedRectangleBorder(borderRadius: radius);
     final color = selected
-        ? Theme.of(context).colorScheme.primary.withValues(alpha: .14)
+        ? accent.withValues(alpha: .14)
         : BeeCardTheme.of(context).soft;
     void tap() => onSelected?.call(!selected);
     final visual = Material(
@@ -267,11 +266,12 @@ class BeeLabel extends StatelessWidget {
               color: accent
                   ? Theme.of(context).colorScheme.primary.withValues(alpha: .13)
                   : BeeCardTheme.of(context).soft,
-              borderRadius: BorderRadius.circular(8)),
+              borderRadius: BorderRadius.circular(999)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (leading != null) ...[leading!, const SizedBox(width: 4)],
             Flexible(
                 child: Text(label,
-                    style: const TextStyle(fontSize: 11, height: 1.4))),
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w500, height: 1.4))),
           ])));
 }

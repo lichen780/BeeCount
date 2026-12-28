@@ -609,29 +609,50 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                     const SizedBox(height: 4),
                     Text(
                       t(
-                        '点击应用可开关识别，至少保留一个；修改后立即生效。',
-                        'Tap an app to toggle detection; keep at least one. Changes apply immediately.',
+                        '点击左侧胶囊开关开启或关闭识别，至少保留一个；修改后立即生效。',
+                        'Use the pill switch on the left of each row to turn detection on or off; keep at least one. Changes apply immediately.',
                       ),
                       style: theme.textTheme.bodySmall,
                     ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final app in _apps)
-                          FilterChip(
-                            label: Text(app.label),
-                            selected: app.enabled,
-                            showCheckmark: true,
-                            selectedColor: scheme.primaryContainer,
-                            checkmarkColor: scheme.onPrimaryContainer,
-                            onSelected: _updatingApps.contains(app.packageName)
-                                ? null
-                                : (selected) => _onToggleApp(app, selected),
-                          ),
-                      ],
-                    ),
+                    const SizedBox(height: 8),
+                    for (var i = 0; i < _apps.length; i++) ...[
+                      if (i > 0)
+                        Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          children: [
+                            if (_updatingApps.contains(_apps[i].packageName))
+                              const SizedBox(
+                                width: 52,
+                                height: 32,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  ),
+                                ),
+                              )
+                            else
+                              Switch.adaptive(
+                                value: _apps[i].enabled,
+                                onChanged: (selected) =>
+                                    _onToggleApp(_apps[i], selected),
+                              ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _apps[i].label,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

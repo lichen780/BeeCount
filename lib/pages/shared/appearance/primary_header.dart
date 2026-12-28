@@ -63,7 +63,7 @@ class PrimaryHeader extends ConsumerWidget {
       compact: compact,
       showTitle: showTitleSection,
       padding: padding == const EdgeInsets.fromLTRB(8, 8, 8, 8)
-          ? const EdgeInsets.symmetric(horizontal: 17, vertical: 8)
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
           : padding,
       leading: showBack
           ? BeeIconButton(

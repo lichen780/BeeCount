@@ -112,7 +112,7 @@ class HomeHeaderBinding extends ConsumerWidget {
     return PrimaryHeader(
         title: '',
         showTitleSection: false,
-        padding: const EdgeInsets.fromLTRB(17, 6, 17, 8),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         content: HomeOverview(
             jumping: jumping,
             onMonthTap: onMonth,

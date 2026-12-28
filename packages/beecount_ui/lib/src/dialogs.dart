@@ -43,20 +43,23 @@ class BeeDialog extends StatelessWidget {
             style: FilledButton.styleFrom(
                 backgroundColor: accent,
                 foregroundColor: foreground,
-                minimumSize: const Size(44, 44),
+                minimumSize: const Size(46, 46),
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 textStyle:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                    const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(13)))),
+                    borderRadius: BorderRadius.circular(BeeUiTokens.buttonRadius)))),
         textButtonTheme: TextButtonThemeData(
             style: TextButton.styleFrom(
                 backgroundColor: cards.soft,
                 foregroundColor: dialogTheme.colorScheme.onSurface,
-                minimumSize: const Size(44, 44),
+                minimumSize: const Size(46, 46),
+                textStyle:
+                    const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(13)))));
+                    borderRadius:
+                        BorderRadius.circular(BeeUiTokens.buttonRadius)))));
     return Theme(
         data: dialogTheme,
         child: Dialog(
@@ -66,13 +69,13 @@ class BeeDialog extends StatelessWidget {
             insetPadding:
                 const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(23)),
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
             child: ConstrainedBox(
                 constraints: BoxConstraints(
                     maxWidth: 360,
                     maxHeight: MediaQuery.sizeOf(context).height * .85),
                 child: Padding(
-                    padding: const EdgeInsets.all(18),
+                    padding: const EdgeInsets.all(20),
                     child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -81,35 +84,37 @@ class BeeDialog extends StatelessWidget {
                             Expanded(
                                 child: DefaultTextStyle.merge(
                                     style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w600,
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -.2,
                                         color:
                                             dialogTheme.colorScheme.onSurface),
                                     child: title)),
                             if (showClose)
                               SizedBox(
-                                  width: 36,
-                                  height: 36,
+                                  width: 34,
+                                  height: 34,
                                   child: CloseButton(
                                       style: IconButton.styleFrom(
+                                          backgroundColor: cards.soft,
                                           padding: EdgeInsets.zero),
                                       onPressed: () =>
                                           Navigator.maybePop(context)))
                           ]),
                           if (content != null) ...[
-                            const SizedBox(height: 13),
+                            const SizedBox(height: 14),
                             Flexible(
                                 child: SingleChildScrollView(
                                     child: DefaultTextStyle.merge(
                                         style: TextStyle(
-                                            fontSize: 13,
+                                            fontSize: 14.5,
                                             height: 1.6,
                                             color: dialogTheme
                                                 .colorScheme.onSurfaceVariant),
                                         child: content!)))
                           ],
                           if (actions.isNotEmpty) ...[
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 18),
                             Theme(
                                 data: actionTheme,
                                 child: stackActions

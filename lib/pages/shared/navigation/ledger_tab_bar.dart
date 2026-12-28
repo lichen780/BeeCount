@@ -1,6 +1,6 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
-import 'package:beecount_ui/beecount_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -50,18 +50,20 @@ class LedgerTabBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final runtime = ref.watch(premiumSkinsProvider);
     final colors = Theme.of(context).colorScheme;
-    final fallback = BeeTokens.tabBarBackground(context).withValues(alpha: 1);
+    final fallback = BeeTokens.tabBarBackground(context);
     final active = previewPaidSkin ||
         (runtime.active && ref.watch(headerSkinsEnabledProvider));
     final avatarPath = ref.watch(avatarPathProvider).asData?.value;
     final bgColor = active
         ? Color.lerp(colors.surface, colors.primary, isDark ? .13 : .075)!
-            .withValues(alpha: .96 + BeeCardTheme.of(context).surface.a * .04)
+            .withValues(alpha: .92)
         : fallback;
     final artwork = active ? runtime.navigationArtwork(context) : null;
-    final inactiveColor = isDark ? Colors.white70 : Colors.black54;
+    final inactiveColor =
+        isDark ? const Color(0xFF8E8E93) : const Color(0xFF8E8E93);
 
-    const barHeight = 56.0;
+    const barHeight = 58.0;
+    const barRadius = 30.0;
 
     return SizedBox(
       height: barHeight + bottomPadding + 12, // 12dp 浮动间距
@@ -71,50 +73,70 @@ class LedgerTabBar extends ConsumerWidget {
           right: 16,
           bottom: bottomPadding + 12,
         ),
-        child: Container(
+        child: DecoratedBox(
           decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(28),
+            borderRadius: BorderRadius.circular(barRadius),
             boxShadow: BeeTokens.tabBarShadow,
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(28),
-            child: RepaintBoundary(
-                child: Stack(
-              children: [
-                if (artwork != null)
-                  Positioned.fill(child: IgnorePointer(child: artwork)),
-                // 皮肤的悬浮 tab 装饰层(垫在图标之下,不影响点按)
-                if (skin?.tabBarBuilder != null)
-                  Positioned.fill(
-                      child: IgnorePointer(
-                          child: SkinAnimationScope(
-                              child:
-                                  skin!.tabBarBuilder!(primaryColor, isDark)))),
-                Row(
-                  children: [
-                    _buildTabItem(0, Icons.receipt_long_outlined,
-                        Icons.receipt_long, l10n.tabHome, inactiveColor),
-                    _buildTabItem(
-                        1,
-                        Icons.pie_chart_outline_rounded,
-                        Icons.pie_chart_rounded,
-                        l10n.tabInsights,
-                        inactiveColor),
-                    // 中间记账按钮（作为 Tab 样式）
-                    _buildCenterTabItem(inactiveColor),
-                    _buildTabItem(
-                        2,
-                        Icons.account_balance_wallet_outlined,
-                        Icons.account_balance_wallet,
-                        l10n.tabAssets,
-                        inactiveColor),
-                    _buildAvatarTabItem(
-                        3, l10n.tabMine, inactiveColor, avatarPath),
-                  ],
+            borderRadius: BorderRadius.circular(barRadius),
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(barRadius),
+                  border: Border.all(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.04),
+                    width: 0.8,
+                  ),
                 ),
-              ],
-            )),
+                child: RepaintBoundary(
+                  child: Stack(
+                    children: [
+                      if (artwork != null)
+                        Positioned.fill(
+                            child: IgnorePointer(child: artwork)),
+                      // 皮肤的悬浮 tab 装饰层(垫在图标之下,不影响点按)
+                      if (skin?.tabBarBuilder != null)
+                        Positioned.fill(
+                            child: IgnorePointer(
+                                child: SkinAnimationScope(
+                                    child: skin!.tabBarBuilder!(
+                                        primaryColor, isDark)))),
+                      Row(
+                        children: [
+                          _buildTabItem(
+                              0,
+                              Icons.receipt_long_outlined,
+                              Icons.receipt_long,
+                              l10n.tabHome,
+                              inactiveColor),
+                          _buildTabItem(
+                              1,
+                              Icons.pie_chart_outline_rounded,
+                              Icons.pie_chart_rounded,
+                              l10n.tabInsights,
+                              inactiveColor),
+                          // 中间记账按钮（作为 Tab 样式）
+                          _buildCenterTabItem(inactiveColor),
+                          _buildTabItem(
+                              2,
+                              Icons.account_balance_wallet_outlined,
+                              Icons.account_balance_wallet,
+                              l10n.tabAssets,
+                              inactiveColor),
+                          _buildAvatarTabItem(
+                              3, l10n.tabMine, inactiveColor, avatarPath),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -141,7 +163,9 @@ class LedgerTabBar extends ConsumerWidget {
             padding: _tabPadding,
             decoration: BoxDecoration(
               color: isActive
-                  ? primaryColor.withValues(alpha: 0.12)
+                  ? (isDark
+                      ? const Color(0xFF3A3A3C)
+                      : const Color(0xFFE9E9EB))
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(22),
             ),
@@ -250,7 +274,9 @@ class LedgerTabBar extends ConsumerWidget {
             padding: _tabPadding,
             decoration: BoxDecoration(
               color: isActive
-                  ? primaryColor.withValues(alpha: 0.12)
+                  ? (isDark
+                      ? const Color(0xFF3A3A3C)
+                      : const Color(0xFFE9E9EB))
                   : Colors.transparent,
               borderRadius: BorderRadius.circular(22),
             ),

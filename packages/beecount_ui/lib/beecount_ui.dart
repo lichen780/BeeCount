@@ -40,14 +40,15 @@ class BeeCardTheme extends ThemeExtension<BeeCardTheme> {
   factory BeeCardTheme.fromBrightness(Brightness brightness) =>
       brightness == Brightness.dark
           ? const BeeCardTheme(
-              canvas: Color(0xff181c20),
-              surface: Color(0xff23282e),
-              soft: Color(0xff2c3239),
-              divider: Color(0xff373e46))
+              canvas: Color(0xff000000),
+              surface: Color(0xff1c1c1e),
+              soft: Color(0xff2c2c2e),
+              divider: Color(0xff38383a))
           : const BeeCardTheme(
-              canvas: Color(0xfff5f6f7),
+              canvas: Color(0xfff5f5f5),
               surface: Colors.white,
-              soft: Color(0xfff3f4f5));
+              soft: Color(0xffefefef),
+              divider: Color(0xffe8e8e8));
 
   final Color canvas;
   final Color surface;
@@ -94,8 +95,8 @@ class BeeSurface extends StatelessWidget {
   const BeeSurface(
       {super.key,
       required this.child,
-      this.padding = const EdgeInsets.all(16),
-      this.borderRadius = const BorderRadius.all(Radius.circular(22)),
+      this.padding = const EdgeInsets.all(18),
+      this.borderRadius = const BorderRadius.all(Radius.circular(24)),
       this.background});
   final Widget child;
   final EdgeInsetsGeometry padding;

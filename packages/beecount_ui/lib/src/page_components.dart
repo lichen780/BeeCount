@@ -16,7 +16,7 @@ class BeePageHeader extends StatelessWidget {
       this.bottom,
       this.showTitle = true,
       this.compact = false,
-      this.padding = const EdgeInsets.symmetric(horizontal: 17, vertical: 8)});
+      this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 10)});
   final String title;
   final VoidCallback? onBack;
   final String? subtitle;
@@ -44,11 +44,11 @@ class BeePageHeader extends StatelessWidget {
                     padding: padding,
                     child: ConstrainedBox(
                         constraints:
-                            BoxConstraints(minHeight: compact ? 40 : 48),
+                            BoxConstraints(minHeight: compact ? 44 : 56),
                         child: Row(children: [
                           if (leading != null) ...[
                             leading!,
-                            const SizedBox(width: 8)
+                            const SizedBox(width: 6)
                           ],
                           Expanded(
                               child: Column(
@@ -64,16 +64,21 @@ class BeePageHeader extends StatelessWidget {
                                               ?.copyWith(
                                                   fontSize: leading == null &&
                                                           onBack == null
-                                                      ? 23
-                                                      : 18,
-                                                  fontWeight:
-                                                      FontWeight.w600))),
+                                                      ? 30
+                                                      : 21,
+                                                  fontWeight: leading == null &&
+                                                          onBack == null
+                                                      ? FontWeight.w700
+                                                      : FontWeight.w600,
+                                                  letterSpacing: -.5,
+                                                  height: 1.15))),
                                   if (titleTrailing != null) ...[
                                     const SizedBox(width: 6),
                                     titleTrailing!
                                   ]
                                 ]),
-                                if (subtitle != null)
+                                if (subtitle != null) ...[
+                                  const SizedBox(height: 2),
                                   Row(children: [
                                     Flexible(
                                         child: Text(subtitle!,
@@ -81,6 +86,7 @@ class BeePageHeader extends StatelessWidget {
                                             overflow: TextOverflow.ellipsis,
                                             style: theme.textTheme.bodySmall
                                                 ?.copyWith(
+                                                    fontSize: 13,
                                                     color: theme.colorScheme
                                                         .onSurfaceVariant))),
                                     if (subtitleTrailing != null) ...[
@@ -88,6 +94,7 @@ class BeePageHeader extends StatelessWidget {
                                       subtitleTrailing!
                                     ]
                                   ])
+                                ]
                               ])),
                           if (center != null) ...[
                             const SizedBox(width: 6),
@@ -123,7 +130,7 @@ class BeePageBody extends StatelessWidget {
           controller: controller,
           physics: physics,
           padding: EdgeInsets.fromLTRB(
-              17, 8, 17, bottomInset + MediaQuery.paddingOf(context).bottom),
+              16, 8, 16, bottomInset + MediaQuery.paddingOf(context).bottom),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             for (var i = 0; i < children.length; i++) ...[
@@ -135,7 +142,7 @@ class BeePageBody extends StatelessWidget {
           controller: controller,
           physics: physics,
           padding: EdgeInsets.fromLTRB(
-              17, 8, 17, bottomInset + MediaQuery.paddingOf(context).bottom),
+              16, 8, 16, bottomInset + MediaQuery.paddingOf(context).bottom),
           itemCount: children.length,
           separatorBuilder: (_, __) => const SizedBox(height: 12),
           itemBuilder: (_, index) => children[index]);
