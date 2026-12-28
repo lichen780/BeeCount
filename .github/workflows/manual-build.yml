@@ -98,13 +98,19 @@ jobs:
             echo "::error::缺少固定安卓签名 Secret：请在仓库 Settings -> Secrets and variables -> Actions 添加 ANDROID_KEYSTORE_BASE64、ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS、ANDROID_KEY_PASSWORD"
             exit 1
           fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > android/beecount-release.jks
+          if ! printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/beecount-release.jks; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 不是有效的 Base64：请确认填入的是 .jks/.keystore 文件的纯 Base64 内容，不要包含说明文字、文件路径或 -----BEGIN----- 头尾"
+            exit 1
+          fi
           printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
             "$PWD/android/beecount-release.jks" \
             "$ANDROID_KEYSTORE_PASSWORD" \
             "$ANDROID_KEY_ALIAS" \
             "$ANDROID_KEY_PASSWORD" > android/key.properties
-          keytool -list -keystore android/beecount-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null
+          if ! keytool -list -keystore android/beecount-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" >/dev/null; then
+            echo "::error::keystore 校验失败：请检查 ANDROID_KEYSTORE_PASSWORD、ANDROID_KEY_ALIAS 是否与 keystore 文件实际内容一致"
+            exit 1
+          fi
           FINGERPRINT="$(keytool -list -v -keystore android/beecount-release.jks -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -n 1)"
           echo "ANDROID_CERT_SHA256=$FINGERPRINT" >> "$GITHUB_ENV"
           echo "固定签名证书已加载：SHA-256 $FINGERPRINT"
