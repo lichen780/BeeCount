@@ -124,7 +124,7 @@ class PaymentQuickRecordOverlay(
     private var categoryPickerParentId: Long? = null
 
     private var selectedType = "expense"
-    private val happenedAtMs = resolveHappenedAtMs(candidate.rawText, detectedAtMs)
+    private val happenedAtMs = candidate.occurredAtMs ?: resolveHappenedAtMs(candidate.rawText, detectedAtMs)
     private val autoExpenseCategory = PaymentCategoryMatcher.match(
         data?.categories.orEmpty(),
         candidate,

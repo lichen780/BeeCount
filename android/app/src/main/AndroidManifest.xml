@@ -125,6 +125,18 @@
                 android:resource="@xml/payment_watch_accessibility" />
         </service>
 
+        <!-- 支付通知读取（补充通道，不读取短信）：仅监听已勾选支付 App 的已完成消费通知 -->
+        <service
+            android:name=".payment.PaymentNotificationListenerService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/payment_watch_service_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <receiver android:name=".NotificationReceiver"
             android:enabled="true"
             android:exported="false">

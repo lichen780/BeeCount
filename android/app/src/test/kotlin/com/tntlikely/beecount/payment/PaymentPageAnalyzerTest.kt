@@ -1,0 +1,124 @@
+package com.tntlikely.beecount.payment
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class PaymentPageAnalyzerTest {
+    private val rules = PaymentRules(
+        version = 11,
+        successMarkers = listOf("支付成功", "付款成功", "交易成功"),
+        rejectMarkers = listOf("支付失败", "付款失败", "退款成功", "待支付"),
+        compositeRules = emptyList(),
+        strongAmountLabels = setOf("实付", "付款金额", "交易金额", "支付金额", "实际支付"),
+        otherAmountLabels = setOf("订单金额", "商品金额", "商品总价", "应付金额"),
+        ocrStatusPrefixes = emptyList(),
+        noiseAmountWords = listOf("优惠", "原价", "立减", "红包", "积分", "余额", "已优惠"),
+        originalLabels = listOf("原价", "订单金额", "商品金额", "商品总价"),
+        discountLabels = listOf("已优惠", "优惠", "立减", "立减券", "红包", "抵扣", "减免"),
+        merchantLabels = listOf("商户", "收款方", "商品", "商户全称"),
+        merchantBlacklist = setOf("支付成功", "交易成功", "完成", "回首页", "查看账单"),
+        merchantBadSubstrings = listOf("银行", "成功", "付款方式", "优惠", "原价", "立减", "时间", "订单号", "完成", "返回", "能量"),
+        tradeNoLabels = listOf("交易单号", "订单号", "交易号"),
+        categoryRules = emptyList(),
+        timeCategoryRules = emptyList(),
+    )
+
+    @Test
+    fun alipaySuccess_parsesPaidOriginalDiscountAndFiltersBank() {
+        val lines = listOf(
+            "支", "支付成功", "¥2.27", "获得森林能量", "20g",
+            "零食有鸣（广东广州增城区金泽豪庭小区店） ¥2.90",
+            "到店支付立减券 -¥0.63",
+            "付款方式 广州农村商业银行...",
+            "恭喜你获得600葵花籽", "完成"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(2.27, c!!.amount, 0.001)
+        assertEquals(2.90, c.originalAmount!!, 0.001)
+        assertEquals(0.63, c.discountAmount!!, 0.001)
+        assertEquals("零食有鸣（广东广州增城区金泽豪庭小区店）", c.merchant)
+    }
+
+    @Test
+    fun alipayBillDetail_negativePaidWinsOverOrderAmount() {
+        val today = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val lines = listOf(
+            "账单详情", "零食有鸣（广东广州增城区金泽豪庭小区店）", "-3.44", "交易成功",
+            "订单金额", "5.00", "到店支付立减券", "-1.56", "支付时间", today
+        )
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(3.44, c!!.amount, 0.001)
+        assertEquals(5.00, c.originalAmount!!, 0.001)
+        assertEquals(1.56, c.discountAmount!!, 0.001)
+    }
+
+    @Test
+    fun wechatMerchantAboveAmount_isFoundAndNoDiscount() {
+        val lines = listOf("支付成功", "董生", "¥6.00", "摇一摇，有优惠", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(6.00, c!!.amount, 0.001)
+        assertEquals("董生", c.merchant)
+        assertNull(c.discountAmount)
+    }
+
+    @Test
+    fun pendingCashier_fillsResultPageWithoutAmount() {
+        PaymentPendingCache.clearAll()
+        val cashier = listOf("确认付款", "零食有鸣", "¥6.88", "付款方式", "零钱", "立即付款")
+        val pending = PaymentPageAnalyzer.sniffPending("com.eg.android.AlipayGphone", cashier, rules)
+        assertNotNull(pending)
+        assertEquals(6.88, pending!!.amount, 0.001)
+        assertEquals("零食有鸣", pending.merchant)
+        PaymentPendingCache.remember(pending)
+
+        val cached = PaymentPendingCache.get("com.eg.android.AlipayGphone")
+        assertNotNull(cached)
+        val success = PaymentPageAnalyzer.analyze(
+            "com.eg.android.AlipayGphone", listOf("支付成功", "完成"), rules, cached
+        )
+        assertNotNull(success)
+        assertEquals(6.88, success!!.amount, 0.001)
+        assertEquals("零食有鸣", success.merchant)
+    }
+
+    @Test
+    fun pendingCache_conflictingAmountIsDiscarded() {
+        val pending = PaymentPending("com.tencent.mm", 9.90, "A店", at = 1000L)
+        assertNull(PaymentPendingCache.takeForResult("com.tencent.mm", 6.00, 2000L))
+    }
+
+    @Test
+    fun historicalBillDetail_isSkipped() {
+        val lines = listOf(
+            "账单详情", "零食有鸣", "-3.44", "交易成功", "订单金额", "5.00",
+            "到店支付立减券", "-1.56", "支付时间", "2025-01-01 12:00:00"
+        )
+        assertNull(PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules))
+        val reason = PaymentPageAnalyzer.diagnose("com.eg.android.AlipayGphone", lines, rules)
+        assertTrue(reason.contains("历史账单"))
+    }
+
+    @Test
+    fun internalTransfer_isSkippedForWechatAndAlipay() {
+        val lines = listOf("零钱提现", "提现成功", "¥100.00", "到账银行卡", "招商银行(1234)")
+        assertNull(PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules))
+        assertNull(PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules))
+    }
+
+    @Test
+    fun pendingCache_expiresAfterTtl() {
+        val pending = PaymentPending("com.tencent.mm", 5.0, "店", at = 10_000L)
+        PaymentPendingCache.remember(pending)
+        assertNotNull(PaymentPendingCache.get("com.tencent.mm", 10_000L + PaymentPendingCache.TTL_MS))
+        assertNull(PaymentPendingCache.get("com.tencent.mm", 10_000L + PaymentPendingCache.TTL_MS + 1))
+    }
+}

@@ -68,6 +68,26 @@ open class PaymentWatchService : AccessibilityService() {
         @Volatile
         private var instance: PaymentWatchService? = null
 
+        /**
+         * 通知监听服务收到支付类通知后调用：
+         * 无障碍服务已连接时交给同一套解析/去重/快记面板处理；未连接时只记调试日志。
+         */
+        fun handleNotification(context: Context, packageName: String, title: String, text: String) {
+            val svc = instance
+            if (svc == null) {
+                try {
+                    PaymentWatchDebug.log(
+                        context,
+                        "通知",
+                        "[$packageName] 无障碍服务未连接，通知暂不弹窗：$title | ${text.take(80)}",
+                    )
+                } catch (_: Exception) {
+                }
+                return
+            }
+            svc.onNotificationCandidate(packageName, title, text)
+        }
+
         /** 设置页切换「调试模式」后调用：服务已连接时立刻显示/隐藏调试日志悬浮窗。 */
         fun syncDebugOverlay() {
             instance?.syncDebugOverlayInternal()
@@ -116,6 +136,7 @@ open class PaymentWatchService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val pendingChecks = HashMap<String, Runnable>()
+    private var pendingNotificationFallback: Runnable? = null
     private val retryCounts = HashMap<String, Int>()
     private val retryRunnables = HashMap<String, Runnable>()
 
@@ -363,34 +384,65 @@ open class PaymentWatchService : AccessibilityService() {
             return
         }
 
+        val pending = PaymentPendingCache.get(pkg)
         val candidate = try {
-            PaymentPageAnalyzer.analyze(pkg, lines, rules)
+            PaymentPageAnalyzer.analyze(pkg, lines, rules, pending)
         } catch (e: Exception) {
             LoggerPlugin.warning(TAG, "分析页面文本失败: ${e.message}")
             dlog("异常", "分析页面文本失败: ${e.message}")
             null
         }
         if (candidate == null) {
+            // 收银台 / 付款中页面只记下「谁、多少钱」，等随后出现的结果页再补全。
+            try {
+                val pendingCandidate = PaymentPageAnalyzer.sniffPending(pkg, lines, rules)
+                if (pendingCandidate != null) {
+                    PaymentPendingCache.remember(pendingCandidate)
+                    dlog(
+                        "收银台",
+                        "[$source] 记下待支付上下文: ¥${pendingCandidate.amount} " +
+                            "商户=${pendingCandidate.merchant ?: "-"} " +
+                            "方式=${pendingCandidate.paymentMethod ?: "-"}（2 分钟内有效）"
+                    )
+                }
+            } catch (_: Exception) {
+            }
             dlog("结果", "[$source] 未命中成功页（${PaymentPageAnalyzer.diagnose(pkg, lines, rules)}）")
             maybeFallbackAlipayOcr(pkg, eventTypeName, lines, source, allowOcrFallback, rules)
             return
         }
 
+        val sourceChannel = "识屏"
+        showCandidate(pkg, eventTypeName, candidate, source, sourceChannel, rules)
+    }
+
+    /** 去重通过后弹出原地快记面板；识屏与通知两个通道共用。 */
+    private fun showCandidate(
+        pkg: String,
+        eventTypeName: String,
+        candidate: PaymentCandidate,
+        source: String,
+        sourceChannel: String,
+        rules: PaymentRules,
+    ) {
         dlog(
             "结果",
-            "[$source] 命中成功页（规则v${rules.version}）: ${candidate.appLabel} ¥${candidate.amount} " +
+            "[$source/$eventTypeName] 命中成功页: ${candidate.appLabel} ¥${candidate.amount} " +
                 "商户=${candidate.merchant ?: "-"} 标记=${candidate.matchedMarker} " +
-                "单号=${candidate.tradeNo ?: "-"}"
+                "单号=${candidate.tradeNo ?: "-"} 原价=${candidate.originalAmount ?: "-"} " +
+                "优惠=${candidate.discountAmount ?: "-"} 通道=$sourceChannel"
         )
 
-        val signature = PaymentWatchStore.signature(candidate)
-        val denyReason = PaymentWatchStore.decide(this, signature)
+        val denyReason = PaymentWatchStore.decide(this, candidate, sourceChannel)
         if (denyReason != null) {
             dlog("去重", "跳过弹窗: $denyReason")
             return
         }
+        PaymentPendingCache.clear(pkg)
         // 新识别已由原地快记面板接管；避免旧版本遗留草稿在 App 回到前台时自动打开记账页。
         PaymentWatchStore.clearPending(this)
+        pendingNotificationFallback?.let { handler.removeCallbacks(it) }
+        pendingNotificationFallback = null
 
         LoggerPlugin.info(
             TAG,
@@ -410,7 +462,7 @@ open class PaymentWatchService : AccessibilityService() {
 
         val ledgerName = data?.ledgers?.firstOrNull { it.id == data.selectedLedgerId }?.name ?: "-"
         val detectedAtMs = System.currentTimeMillis()
-        val happenedAtMs = PaymentQuickRecordOverlay.resolveHappenedAtMs(candidate.rawText, detectedAtMs)
+        val happenedAtMs = candidate.occurredAtMs ?: PaymentQuickRecordOverlay.resolveHappenedAtMs(candidate.rawText, detectedAtMs)
         val autoCategory = data?.let { d ->
             PaymentCategoryMatcher.match(d.categories, candidate, rules)?.let { base ->
                 PaymentCategoryMatcher.refineByTime(d.categories, base, happenedAtMs, rules)
@@ -425,7 +477,11 @@ open class PaymentWatchService : AccessibilityService() {
                 "未命中自动分类规则，沿用上次分类"
             }
         )
-        val sourceLabel = if (source == "OCR") "OCR识别" else "节点识别"
+        val sourceLabel = when {
+            sourceChannel == "通知" -> "通知识别"
+            source == "OCR" -> "OCR识别"
+            else -> "节点识别"
+        }
         dlog(
             "弹窗",
             "显示原地快记底部面板（$sourceLabel）: ${candidate.appLabel} ¥${candidate.amount} " +
@@ -434,6 +490,7 @@ open class PaymentWatchService : AccessibilityService() {
         )
 
         quickOverlay?.dismiss(notifyDismissed = false)
+        val signature = PaymentWatchStore.signature(candidate)
         val panel = PaymentQuickRecordOverlay(
             context = this,
             data = data,
@@ -445,6 +502,7 @@ open class PaymentWatchService : AccessibilityService() {
             onSaved = { summary ->
                 quickOverlay = null
                 quickOverlayPkg = null
+                PaymentPendingCache.clear(candidate.packageName)
                 dlog("操作", "已点「保存账单」：直接写入数据库，未跳转 App: $summary")
                 PaymentWatchStore.recordNativeSave(this, summary, candidate.appLabel, candidate.amount)
                 PaymentKeepAliveService.refresh(this)
@@ -456,6 +514,7 @@ open class PaymentWatchService : AccessibilityService() {
             onDismissed = {
                 quickOverlay = null
                 quickOverlayPkg = null
+                PaymentPendingCache.clear(candidate.packageName)
                 dlog("操作", "快记面板关闭（忽略/✕/返回/超时），10 分钟内不再打扰同一笔")
                 PaymentWatchStore.markDismissed(this, signature)
             },
@@ -473,6 +532,61 @@ open class PaymentWatchService : AccessibilityService() {
                 Toast.makeText(this, "快记面板显示失败，请查看调试日志", Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    // ---- 支付通知补充通道 ----
+
+    private fun onNotificationCandidate(pkg: String, title: String, text: String) {
+        if (quickOverlay?.isShowing == true) return
+        PaymentRulesStore.maybeRefreshAsync(applicationContext)
+        val rules = PaymentRulesStore.current(this)
+        val candidate = try {
+            PaymentNotificationParser.parse(pkg, title, text, rules)
+        } catch (e: Exception) {
+            dlog("异常", "解析支付通知失败: ${e.message}")
+            null
+        }
+        if (candidate == null) {
+            dlog("通知", "[$pkg] 非已完成消费通知，已跳过: ${title.take(24)} | ${text.take(60)}")
+            return
+        }
+        dlog(
+            "通知",
+            "[$pkg] 通知解析命中: ¥${candidate.amount} 商户=${candidate.merchant ?: "-"} " +
+                "单号=${candidate.tradeNo ?: "-"} 标题=$title"
+        )
+        // 当前就在对应支付 App 页面时，先让截图 OCR 跑一遍拿更完整的商户/优惠；
+        // OCR 没命中再回退到通知解析结果，避免同一笔先弹一个信息较少的通知面板。
+        val foreground = currentForegroundPackage()
+        if (foreground == pkg) {
+            val scheduled = scheduleOcrCapture(pkg, "通知", "支付通知触发OCR")
+            if (scheduled) {
+                pendingNotificationFallback?.let { handler.removeCallbacks(it) }
+                val fallback = Runnable {
+                    pendingNotificationFallback = null
+                    if (quickOverlay?.isShowing == true) {
+                        dlog("通知", "OCR 或另一通道已接管本笔，取消通知兜底弹窗")
+                        return@Runnable
+                    }
+                    showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
+                }
+                pendingNotificationFallback = fallback
+                handler.postDelayed(fallback, 1800L)
+                return
+            }
+        }
+        showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
+    }
+
+    /** 当前前台应用包名（优先活动窗口，读不到再取最上层应用窗口）。 */
+    private fun currentForegroundPackage(): String? {
+        return try {
+            rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotBlank() }
+                ?: windows?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                    ?.root?.packageName?.toString()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -529,6 +643,14 @@ open class PaymentWatchService : AccessibilityService() {
             ocrInFlight = false
             restoreDebugOverlay(hadDebugOverlay)
             dlog("OCR", "截屏前屏幕已熄灭/锁屏，放弃本次 OCR")
+            return
+        }
+        // 截屏前确认前台仍是目标 App，避免在 450ms 稳定等待期间用户切走而把别页文字记进来。
+        val foreground = currentForegroundPackage()
+        if (foreground != null && foreground != pkg) {
+            ocrInFlight = false
+            restoreDebugOverlay(hadDebugOverlay)
+            dlog("OCR", "截屏前前台已切换到 $foreground（期望 $pkg），放弃本次 OCR")
             return
         }
         try {

@@ -23,6 +23,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
   bool _loading = true;
   bool _enabled = false;
   bool _connected = false;
+  bool _notificationAccess = false;
   List<PaymentWatchedApp> _apps = const [];
   final Set<String> _updatingApps = {};
 
@@ -67,6 +68,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     final service = PaymentWatchService.instance;
     final enabled = await service.isEnabled();
     final connected = await service.isServiceConnected();
+    final notificationAccess = await service.isNotificationAccessEnabled();
     final apps = await service.watchedApps();
     final debugEnabled = await service.isDebugEnabled();
     final debugLogs = await service.debugLogs();
@@ -83,6 +85,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     setState(() {
       _enabled = enabled;
       _connected = connected;
+      _notificationAccess = notificationAccess;
       _apps = apps;
       _debugEnabled = debugEnabled;
       _debugLogs = debugLogs;
@@ -141,6 +144,10 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
 
   Future<void> _openSettings() async {
     await PaymentWatchService.instance.openAccessibilitySettings();
+  }
+
+  Future<void> _openNotificationAccess() async {
+    await PaymentWatchService.instance.openNotificationAccessSettings();
   }
 
   Future<void> _requestBatteryIgnore() async {
@@ -476,6 +483,47 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                 style: TextStyle(color: scheme.error, fontSize: 12),
               ),
             ],
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(
+                  _notificationAccess
+                      ? Icons.mark_email_read_outlined
+                      : Icons.notifications_paused_outlined,
+                  size: 20,
+                  color: _notificationAccess ? Colors.green : scheme.outline,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    t(
+                      '通知读取（补充通道）：${_notificationAccess ? '已开启' : '未开启'}',
+                      'Notification access (supplement): ${_notificationAccess ? 'Enabled' : 'Disabled'}',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: supported ? _openNotificationAccess : null,
+                  child: Text(
+                    _notificationAccess
+                        ? t('修改授权', 'Change')
+                        : t('开启', 'Enable'),
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              t(
+                '只读取微信/支付宝等上方已勾选支付 App 的已完成消费通知，不读取短信。'
+                '通知会触发一次无障碍截图确认；需要同时开启无障碍服务。',
+                'Only reads completed purchase notifications from the selected payment apps above — never SMS. '
+                'A notification triggers one accessibility screenshot check; accessibility service must also be enabled.',
+              ),
+              style: theme.textTheme.bodySmall,
+            ),
             const Divider(height: 24),
             SwitchListTile.adaptive(
               contentPadding: EdgeInsets.zero,
@@ -609,46 +657,40 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                     const SizedBox(height: 4),
                     Text(
                       t(
-                        '点击左侧胶囊开关开启或关闭识别，至少保留一个；修改后立即生效。',
-                        'Use the pill switch on the left of each row to turn detection on or off; keep at least one. Changes apply immediately.',
+                        '左侧开关控制应用识别，至少保留一个；修改后立即生效。',
+                        'Use the switch on the left to toggle detection; keep at least one. Changes apply immediately.',
                       ),
                       style: theme.textTheme.bodySmall,
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 6),
                     for (var i = 0; i < _apps.length; i++) ...[
-                      if (i > 0)
-                        Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.5)),
+                      if (i > 0) const Divider(height: 1),
                       Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
                           children: [
-                            if (_updatingApps.contains(_apps[i].packageName))
-                              const SizedBox(
-                                width: 52,
-                                height: 32,
-                                child: Center(
-                                  child: SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  ),
-                                ),
-                              )
-                            else
-                              Switch.adaptive(
-                                value: _apps[i].enabled,
-                                onChanged: (selected) =>
-                                    _onToggleApp(_apps[i], selected),
-                              ),
-                            const SizedBox(width: 8),
+                            Switch.adaptive(
+                              value: _apps[i].enabled,
+                              onChanged: _updatingApps
+                                      .contains(_apps[i].packageName)
+                                  ? null
+                                  : (enabled) =>
+                                      _onToggleApp(_apps[i], enabled),
+                            ),
+                            const SizedBox(width: 12),
                             Expanded(
                               child: Text(
                                 _apps[i].label,
-                                style: theme.textTheme.bodyLarge?.copyWith(
-                                  fontWeight: FontWeight.w500,
-                                ),
+                                style: theme.textTheme.bodyMedium,
                               ),
                             ),
+                            if (_updatingApps
+                                .contains(_apps[i].packageName))
+                              const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
                           ],
                         ),
                       ),

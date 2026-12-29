@@ -27,9 +27,13 @@ object PaymentWatchStore {
     private const val KEY_DEBUG_WIN_X = "debug_win_x"
     private const val KEY_DEBUG_WIN_Y = "debug_win_y"
     private const val KEY_NATIVE_SAVED = "native_saved_events"
+    private const val KEY_RECENT_EVENTS = "recent_capture_events"
 
     private const val SHOW_WINDOW_MS = 90_000L
+    private const val CROSS_CHANNEL_WINDOW_MS = 120_000L
+    private const val SAME_PAGE_WINDOW_MS = 5 * 60_000L
     private const val DISMISS_WINDOW_MS = 10 * 60_000L
+    private const val MAX_EVENTS = 64
     private const val PENDING_TTL_MS = 15 * 60_000L
     private const val MAX_SIGNATURES = 64
 
@@ -83,6 +87,23 @@ object PaymentWatchStore {
         return true
     }
 
+    data class RecentCapture(
+        val key: String,
+        val packageName: String,
+        val amount: Double,
+        val merchant: String,
+        val tradeNo: String?,
+        val pageHash: String,
+        val source: String,
+        val at: Long,
+    )
+
+    /** 页面文字去掉数字和标点后的指纹：同一页反复被 OCR 读到，指纹不变。 */
+    private fun pageHash(candidate: PaymentCandidate): String {
+        val letters = candidate.rawText.filter { it.isLetter() }.take(160)
+        return Integer.toHexString(letters.hashCode())
+    }
+
     fun signature(candidate: PaymentCandidate): String {
         val amount = String.format(Locale.US, "%.2f", candidate.amount)
         val tradeNo = candidate.tradeNo?.trim().orEmpty()
@@ -90,8 +111,7 @@ object PaymentWatchStore {
             return "${candidate.packageName}|$amount|$tradeNo"
         }
         val merchant = candidate.merchant?.trim().orEmpty()
-        val bucket = System.currentTimeMillis() / (5 * 60_000L)
-        return "${candidate.packageName}|$amount|$merchant|$bucket"
+        return "${candidate.packageName}|$amount|$merchant|${pageHash(candidate)}"
     }
 
     /** 是否允许为这笔付款弹卡片；允许时会顺手登记展示时间戳。 */
@@ -99,25 +119,20 @@ object PaymentWatchStore {
         decide(context, signature) == null
 
     /**
-     * 去重判定：返回 null 表示可以弹卡片（并登记展示时间戳）；
-     * 返回非空字符串表示被拦下的原因（写进调试日志，方便用户反馈）。
+     * 去重判定（旧签名入口，保留给兼容调用）：返回 null 表示可以弹卡片。
      */
     @Synchronized
     fun decide(context: Context, signature: String): String? {
         val now = System.currentTimeMillis()
-        val recent = readMap(context, KEY_RECENT)
-        prune(recent, now, SHOW_WINDOW_MS)
         val dismissed = readMap(context, KEY_DISMISSED)
         prune(dismissed, now, DISMISS_WINDOW_MS)
-
-        val recentlyShown = recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true
-        val recentlyDismissed = dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true
-        if (recentlyDismissed) {
-            writeMap(context, KEY_RECENT, recent)
+        if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
             writeMap(context, KEY_DISMISSED, dismissed)
             return "10 分钟内已忽略过同一笔付款"
         }
-        if (recentlyShown) {
+        val recent = readMap(context, KEY_RECENT)
+        prune(recent, now, SHOW_WINDOW_MS)
+        if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true) {
             writeMap(context, KEY_RECENT, recent)
             writeMap(context, KEY_DISMISSED, dismissed)
             return "90 秒内已弹过同一笔付款"
@@ -126,6 +141,150 @@ object PaymentWatchStore {
         writeMap(context, KEY_RECENT, recent)
         writeMap(context, KEY_DISMISSED, dismissed)
         return null
+    }
+
+    /**
+     * 去重判定（带候选信息）：
+     * - 10 分钟内忽略过的同一签名不再打扰；
+     * - 90 秒内同一签名已弹过不重复弹；
+     * - 120 秒内不同通道（通知 ↔ 识屏）识别到同包名同金额，视为同一笔，避免双弹窗；
+     * - 无交易号时，同包名 + 同金额 + 同商户 + 同页面指纹在 5 分钟内只弹一次，
+     *   解决用户停留在成功页超过 5 分钟后再次触发的问题。有交易号时以交易号为准。
+     * @param source "识屏" 或 "通知"
+     */
+    @Synchronized
+    fun decide(context: Context, candidate: PaymentCandidate, source: String): String? {
+        val now = System.currentTimeMillis()
+        val signature = signature(candidate)
+        val dismissed = readMap(context, KEY_DISMISSED)
+        prune(dismissed, now, DISMISS_WINDOW_MS)
+        val recent = readMap(context, KEY_RECENT)
+        prune(recent, now, SHOW_WINDOW_MS)
+        val events = readEvents(context)
+        val trimmed = events.filter { now - it.at in 0..DISMISS_WINDOW_MS }.takeLast(MAX_EVENTS)
+
+        if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
+            writeMap(context, KEY_RECENT, recent)
+            writeMap(context, KEY_DISMISSED, dismissed)
+            saveEvents(context, trimmed)
+            return "10 分钟内已忽略过同一笔付款"
+        }
+        if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true ||
+            trimmed.any { it.key == signature && now - it.at <= SHOW_WINDOW_MS }
+        ) {
+            writeMap(context, KEY_RECENT, recent)
+            writeMap(context, KEY_DISMISSED, dismissed)
+            saveEvents(context, trimmed)
+            return "90 秒内已弹过同一笔付款"
+        }
+        val currentPage = pageHash(candidate)
+        val currentMerchant = candidate.merchant?.trim().orEmpty()
+        // 跨通道同金额：通知和识屏可能只有一个通道带商户/单号，按包名+金额+短窗合并
+        trimmed.lastOrNull { e ->
+            e.source != source &&
+                e.packageName == candidate.packageName &&
+                kotlin.math.abs(e.amount - candidate.amount) <= 0.005 &&
+                now - e.at in 0..CROSS_CHANNEL_WINDOW_MS &&
+                (e.merchant.isBlank() || currentMerchant.isBlank() || merchantMatch(e.merchant, currentMerchant))
+        }?.let {
+            writeMap(context, KEY_RECENT, recent)
+            writeMap(context, KEY_DISMISSED, dismissed)
+            saveEvents(context, trimmed)
+            return "120 秒内另一通道已识别同一笔付款"
+        }
+        if (candidate.tradeNo.isNullOrBlank()) {
+            trimmed.lastOrNull { e ->
+                e.tradeNo.isNullOrBlank() &&
+                    e.packageName == candidate.packageName &&
+                    kotlin.math.abs(e.amount - candidate.amount) <= 0.005 &&
+                    e.pageHash == currentPage &&
+                    now - e.at in 0..SAME_PAGE_WINDOW_MS &&
+                    (e.merchant.isBlank() || currentMerchant.isBlank() || merchantMatch(e.merchant, currentMerchant))
+            }?.let {
+                writeMap(context, KEY_RECENT, recent)
+                writeMap(context, KEY_DISMISSED, dismissed)
+                saveEvents(context, trimmed)
+                return "5 分钟内同一支付页面已识别过，不重复弹窗"
+            }
+        }
+        recent[signature] = now
+        writeMap(context, KEY_RECENT, recent)
+        writeMap(context, KEY_DISMISSED, dismissed)
+        val next = (trimmed + RecentCapture(
+            key = signature,
+            packageName = candidate.packageName,
+            amount = candidate.amount,
+            merchant = currentMerchant,
+            tradeNo = candidate.tradeNo?.trim()?.takeIf { it.isNotEmpty() },
+            pageHash = currentPage,
+            source = source,
+            at = now,
+        )).takeLast(MAX_EVENTS)
+        saveEvents(context, next)
+        return null
+    }
+
+    private fun merchantComparable(name: String): Boolean {
+        if (name.length < 2) return false
+        return name !in setOf("微信支付", "支付宝", "云闪付", "未知商户", "支付", "消费")
+    }
+
+    private fun merchantMatch(a: String, b: String): Boolean {
+        if (!merchantComparable(a) || !merchantComparable(b)) return true
+        return a.contains(b) || b.contains(a)
+    }
+
+    private fun readEvents(context: Context): List<RecentCapture> {
+        val raw = try {
+            prefs(context).getString(KEY_RECENT_EVENTS, null)
+        } catch (_: Exception) {
+            null
+        } ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val out = ArrayList<RecentCapture>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val pkg = obj.optString("packageName", "")
+                if (pkg.isEmpty()) continue
+                out.add(
+                    RecentCapture(
+                        key = obj.optString("key", ""),
+                        packageName = pkg,
+                        amount = obj.optDouble("amount", 0.0),
+                        merchant = obj.optString("merchant", ""),
+                        tradeNo = obj.optString("tradeNo", "").takeIf { it.isNotEmpty() },
+                        pageHash = obj.optString("pageHash", ""),
+                        source = obj.optString("source", ""),
+                        at = obj.optLong("at", 0L),
+                    )
+                )
+            }
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveEvents(context: Context, events: List<RecentCapture>) {
+        try {
+            val arr = JSONArray()
+            for (e in events) {
+                arr.put(
+                    JSONObject()
+                        .put("key", e.key)
+                        .put("packageName", e.packageName)
+                        .put("amount", e.amount)
+                        .put("merchant", e.merchant)
+                        .put("tradeNo", e.tradeNo ?: "")
+                        .put("pageHash", e.pageHash)
+                        .put("source", e.source)
+                        .put("at", e.at)
+                )
+            }
+            prefs(context).edit().putString(KEY_RECENT_EVENTS, arr.toString()).apply()
+        } catch (_: Exception) {
+        }
     }
 
     @Synchronized

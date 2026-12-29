@@ -165,6 +165,26 @@ class PaymentWatchService {
     } catch (_) {}
   }
 
+  /// 是否已授予系统「通知使用权」（支付通知作为无障碍识屏的补充通道，不读取短信）。
+  Future<bool> isNotificationAccessEnabled() async {
+    if (!supported) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isNotificationAccessEnabled',
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openNotificationAccessSettings() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('openNotificationAccessSettings');
+    } catch (_) {}
+  }
+
   /// 取走待确认草稿（取走即清空，原生侧 15 分钟过期）。
   Future<PaymentDraft?> consumePending() async {
     if (!supported) return null;

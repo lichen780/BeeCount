@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.tntlikely.beecount.payment.PaymentKeepAliveService
+import com.tntlikely.beecount.payment.PaymentNotificationListenerService
 import com.tntlikely.beecount.payment.PaymentRulesStore
 import com.tntlikely.beecount.payment.PaymentWatchApps
 import com.tntlikely.beecount.payment.PaymentWatchDebug
@@ -258,6 +259,19 @@ class MainActivity: FlutterFragmentActivity() {
                 "openAccessibilitySettings" -> {
                     try {
                         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_FAILED", e.message, null)
+                    }
+                }
+                "isNotificationAccessEnabled" ->
+                    result.success(PaymentNotificationListenerService.isEnabled(this))
+                "openNotificationAccessSettings" -> {
+                    try {
+                        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         startActivity(intent)
