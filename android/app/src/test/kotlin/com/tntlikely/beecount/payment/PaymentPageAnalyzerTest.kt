@@ -133,6 +133,23 @@ class PaymentPageAnalyzerTest {
     }
 
     @Test
+    fun alipayPaymentMessageList_withMultipleCards_isSkipped() {
+        val lines = listOf(
+            "服务消息", "支付消息", "12月统计支出", "2026年度总结",
+            "零食有鸣（广东广州增城区金泽豪庭小区店）", "18:23", "付款成功", "¥1.47", "查看详情",
+            "付款方式 广州农村商业银行储蓄卡(5904)", "抵扣金额 到店支付立减券 0.43",
+            "深圳巨能装科技有限公司", "18:20", "付款成功", "¥59.02", "查看详情",
+            "付款方式 广州农村商业银行储蓄卡(5904)",
+            "零食有鸣（广东广州增城区金泽豪庭小区店）", "14:58", "付款成功", "¥2.27", "查看详情",
+            "付款方式 广州农村商业银行储蓄卡(5904)", "抵扣金额 到店支付立减券 0.63"
+        )
+        assertNull(PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules))
+        assertTrue(
+            PaymentPageAnalyzer.diagnose("com.eg.android.AlipayGphone", lines, rules).contains("列表")
+        )
+    }
+
+    @Test
     fun pendingCache_expiresAfterTtl() {
         val pending = PaymentPending("com.tencent.mm", 5.0, "店", at = 10_000L)
         PaymentPendingCache.remember(pending)

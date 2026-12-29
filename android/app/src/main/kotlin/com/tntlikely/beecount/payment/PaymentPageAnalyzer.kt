@@ -93,11 +93,27 @@ object PaymentPageAnalyzer {
      * 成功页主标记和拒绝词等规则全部来自 [PaymentRules]（仅由云端 JSON 热更新，APK 不内置规则词表），
      * 这里只保留金额解析用的通用正则。
      */
-    private const val NUM = """([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)"""
+    // 必须先匹配「带千分位」或「完整多位整数」，否则 7300 会被截成 730（进而把负号实付误判成优惠）。
+    private const val NUM = """((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]{1,2})?)"""
 
     private val CURRENCY_AMOUNT = Regex("""[¥￥]\s*$NUM""")
     private val YUAN_AMOUNT = Regex("""$NUM\s*元""")
     private val PLAIN_AMOUNT = Regex("""^-?[0-9]+(?:\.[0-9]{1,2})$""")
+    private val LIST_PAGE_TITLES = listOf(
+        "支付消息", "服务消息", "账单列表", "账单明细", "交易记录",
+        "收支明细", "我的账单", "账单总览", "本月支出"
+    )
+    /** 有「商品」字段时优先用它当备注（如账单详情：商品=嘉华教育，商户全称=公司名）。 */
+    private val PRODUCT_FIELD_LABELS = listOf("商品名称", "商品", "商品说明")
+    /** 账单字段标签/广告文案，不能当成商户名。 */
+    private val NON_MERCHANT_PREFIXES = listOf(
+        "收款方备注", "付款方留言", "收款金额", "备注", "留言", "附言", "转账说明", "交易说明",
+        "交易方式", "订单信息", "当前状态", "支付时间", "转账时间", "支付奖励",
+        "收单机构", "清算机构", "收款方服务", "账单服务"
+    )
+    private val EXTRA_MERCHANT_BAD_WORDS = listOf(
+        "消费券", "代金券", "优惠券", "满减券", "红包", "神券", "立减金", "现金奖励", "福利", "抽奖"
+    )
     private val STATUS_TIME_LINE = Regex("""^(?:[01]?\d|2[0-3])[:：][0-5]\d$""")
     private val STATUS_SPEED_LINE = Regex("""^\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)/s$""", RegexOption.IGNORE_CASE)
     private val STATUS_PERCENT_LINE = Regex("""^\d{1,3}%$""")
@@ -144,7 +160,7 @@ object PaymentPageAnalyzer {
     }
 
     private val MERCHANT_TO_PATTERN = Regex("""向(.{1,20}?)(?:付款|转账|支付)""")
-    private val MERCHANT_TRANSFER_PATTERN = Regex("""(?:转账给|付款给)(.{1,12})""")
+    private val MERCHANT_TRANSFER_PATTERN = Regex("""(?:转账给|付款给|转账\s*[-－—]?\s*给|付款\s*[-－—]?\s*给)(.{1,20})""")
     private val MERCHANT_PRICE_SUFFIX = Regex("""^(.{2,40}?)\s*[¥￥]\s*[0-9]""")
     private val TRADE_NO_VALUE = Regex("""^[0-9A-Za-z_-]{8,40}$""")
 
@@ -172,6 +188,8 @@ object PaymentPageAnalyzer {
         if (lines.any { line -> rules.rejectMarkers.any { line.contains(it) } }) return null
         // 零钱提现 / 零钱充值 / 零钱通、余额宝划转只是钱在自有账户间搬家，跳过自动弹窗。
         if (isInternalTransferPage(packageName, lines)) return null
+        // 支付消息/账单列表一屏有多笔订单：不能拿其中某笔金额去自动记账。
+        if (isPaymentListPage(lines, rules)) return null
         // 账单详情页的支付时间会随候选一起返回：是否属于历史账单/已记账，交给数据库查重与弹窗决策层。
         val pageTimeMs = findPageTimeMs(lines, nowMs)
 
@@ -210,7 +228,7 @@ object PaymentPageAnalyzer {
         val merchant = if (composite?.clearMerchant == true) {
             null
         } else {
-            findMerchant(lines, amountIndex, markerIndex, rules)
+            findMerchant(packageName, app.label, lines, amountIndex, markerIndex, rules)
                 ?: usablePending?.merchant
         }
         val tradeNo = tradeNoRegex(rules)?.find(lines.joinToString("\n"))?.groupValues?.getOrNull(1)
@@ -251,6 +269,9 @@ object PaymentPageAnalyzer {
         }
         if (isInternalTransferPage(packageName, lines)) {
             return "微信/支付宝内的提现、零钱充值或零钱通/余额宝划转，跳过自动记账"
+        }
+        if (isPaymentListPage(lines, rules)) {
+            return "支付消息/账单列表页（多笔订单或列表标题），跳过自动记账"
         }
         var markerIndex = -1
         var marker: String? = null
@@ -515,17 +536,34 @@ object PaymentPageAnalyzer {
             rules.discountLabels.ifEmpty { rules.noiseAmountWords }
         )
         var labeledOriginal: Double? = null
-        var largerAmount: Double? = null
+        val largerAmounts = ArrayList<Double>()
         val discountCandidates = ArrayList<Double>()
 
-        for (rawLine in lines) {
+        fun recordOriginal(v: Double?) {
+            if (v != null && v > paid && v <= paid * 20) {
+                if (labeledOriginal == null || v < labeledOriginal!!) labeledOriginal = v
+            }
+        }
+
+        lines.forEachIndexed { index, rawLine ->
             val line = rawLine.trim()
-            if (line.length > 48) continue
+            if (line.length > 48) return@forEachIndexed
 
             if (originalRegex != null) {
-                originalRegex.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
-                    if (v > paid && v <= paid * 20) {
-                        if (labeledOriginal == null || v < labeledOriginal!!) labeledOriginal = v
+                originalRegex.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let(::recordOriginal)
+            }
+
+            // OCR 常把「原价」和「¥10.62」左右分栏切成两行：标签行没有金额时，看后面 1~2 行。
+            val trimmedLabel = line.trimEnd('：', ':')
+            if (trimmedLabel in rules.originalLabels) {
+                for (k in index + 1 until minOf(lines.size, index + 3)) {
+                    val next = lines[k].trim()
+                    if (next.length > 48) continue
+                    val v = CURRENCY_AMOUNT.find(next)?.groupValues?.getOrNull(1)?.let(::parseAmount)
+                        ?: YUAN_AMOUNT.find(next)?.groupValues?.getOrNull(1)?.let(::parseAmount)
+                    if (v != null) {
+                        recordOriginal(v)
+                        break
                     }
                 }
             }
@@ -544,17 +582,26 @@ object PaymentPageAnalyzer {
                 ?: YUAN_AMOUNT.find(line)?.groupValues?.getOrNull(1)
             val v = currency?.let(::parseAmount)
             if (v != null && v > paid && v <= paid * 20) {
-                if (largerAmount == null || v < largerAmount!!) largerAmount = v
+                if (largerAmounts.none { abs(it - v) <= 0.005 }) largerAmounts.add(v)
             }
         }
 
-        val original = labeledOriginal ?: largerAmount
+        // 前几行可能把「商家优惠券 ¥99」「商家折扣 ¥65.72」都写成大于实付的金额：
+        // 若除最大金额外的金额相加正好补回最大金额（实付 + 各项优惠 = 原价），最大金额就是原价。
+        // 否则退回最小的“大于实付金额”，避免被广告里的大额满减带偏。
+        val original = labeledOriginal ?: run {
+            if (largerAmounts.isEmpty()) return@run null
+            val maxV = largerAmounts.maxOrNull()!!
+            val others = largerAmounts.filter { abs(it - maxV) > 0.005 }
+            val sum = others.sum()
+            if (others.isNotEmpty() && abs(paid + sum - maxV) <= 0.02) maxV else largerAmounts.minOrNull()
+        }
         // 页面里常有「下一单立减2元」等广告：已知原价时取最接近「原价-实付」的候选；
         // 未知原价时取最小候选，避免把广告里的大额满减当成这笔优惠。
         val discount = when {
             discountCandidates.isEmpty() -> null
             original != null && original > paid ->
-                discountCandidates.minByOrNull { kotlin.math.abs(it - (original - paid)) }
+                discountCandidates.minByOrNull { abs(it - (original - paid)) }
             else -> discountCandidates.minOrNull()
         }
         if (discount != null && discount > 0 && discount < paid) {
@@ -570,6 +617,19 @@ object PaymentPageAnalyzer {
     }
 
     private fun round2(value: Double): Double = Math.round(value * 100.0) / 100.0
+
+    /**
+     * 支付消息列表 / 账单列表页：一屏出现多条「付款成功」卡片或多个「查看详情」，
+     * 或带「支付消息/服务消息/全部账单」等列表标题时，不自动记账，避免串用不同卡片的金额/商户/优惠。
+     */
+    private fun isPaymentListPage(lines: List<String>, rules: PaymentRules): Boolean {
+        val markerHits = lines.count { matchSuccessMarker(it, rules) != null }
+        if (markerHits >= 2) return true
+        val detailLinkHits = lines.count { line -> line.contains("查看详情") }
+        if (markerHits >= 1 && detailLinkHits >= 2) return true
+        val hasListTitle = lines.any { line -> LIST_PAGE_TITLES.any { line.contains(it) } }
+        return markerHits >= 1 && hasListTitle
+    }
 
     /** 微信/支付宝里的提现、零钱充值、零钱通、余额宝划转只跳过自动弹窗，不影响其它 App 的充值消费。 */
     private fun isInternalTransferPage(packageName: String, lines: List<String>): Boolean {
@@ -678,7 +738,7 @@ object PaymentPageAnalyzer {
             break
         }
         val merchant = upMerchant
-            ?: findMerchant(lines, amountHit.index, 0, rules)
+            ?: findMerchant(packageName, app.label, lines, amountHit.index, 0, rules)
                 ?.takeIf { !isUiNoise(it) && !it.contains(app.label) }
         val method = findLabeledValue(lines, listOf("付款方式", "支付方式", "扣款方式"))
         if (merchant == null && method == null) return null
@@ -722,12 +782,35 @@ object PaymentPageAnalyzer {
         return v
     }
 
+    /** 读取「商品：嘉华教育」「商品 嘉华教育」或标签下一行的商品名，清洗后返回。 */
+    private fun findProductField(lines: List<String>, rules: PaymentRules): String? {
+        for (i in lines.indices) {
+            val line = lines[i].trim()
+            for (label in PRODUCT_FIELD_LABELS) {
+                if (!line.startsWith(label)) continue
+                if (line.length > label.length) {
+                    val sep = line[label.length]
+                    if (sep != ':' && sep != '：' && !sep.isWhitespace()) continue
+                }
+                val rest = line.removePrefix(label).trimStart('：', ':', ' ', '\t')
+                val value = if (rest.isNotEmpty()) rest else nextContentLine(lines, i)
+                cleanMerchant(value, rules)?.let { return it }
+            }
+        }
+        return null
+    }
+
     private fun findMerchant(
+        packageName: String,
+        appLabel: String,
         lines: List<String>,
         amountIndex: Int,
         markerIndex: Int,
         rules: PaymentRules,
     ): String? {
+        // 0) 账单详情里的「商品 / 商品名称」优先于「商户全称」作为备注。
+        findProductField(lines, rules)?.let { return it }
+
         // 1) 「收款方：XX」这类带冒号的同行写法
         val inlineRegex = merchantLabelsRegex(rules, loose = false)
         if (inlineRegex != null) {
@@ -744,12 +827,24 @@ object PaymentPageAnalyzer {
                 }
             }
         }
-        // 2) 「收款方」标签占一行，商户名在下一行
+        // 2) 「收款方」标签占一行，商户名在下一行（可能隔着另一列的“收款金额/付款方式”标签）。
+        //    只跳过标签行；遇到不像标签又清洗失败的正文就停止，避免串到下一个字段的值（如收单机构）。
         for (i in lines.indices) {
             val label = lines[i].trim().trimEnd('：', ':')
             if (label !in rules.merchantLabels) continue
-            val next = nextContentLine(lines, i) ?: continue
-            cleanMerchant(next, rules)?.let { return it }
+            var j = i + 1
+            var scanned = 0
+            while (j < lines.size && scanned < 4) {
+                val next = lines[j].trim()
+                j++
+                scanned++
+                if (next.isEmpty()) continue
+                val core = next.trimEnd('：', ':')
+                val isFieldLabel = core in rules.merchantLabels || core in rules.merchantBlacklist ||
+                    NON_MERCHANT_PREFIXES.any { core == it }
+                cleanMerchant(next, rules)?.let { return it }
+                if (!isFieldLabel) break
+            }
         }
         // 3) 「向XX付款 / 向XX转账」「转账给XX」（按行匹配，避免把下一行按钮文案拼进来）
         for (line in lines) {
@@ -765,6 +860,21 @@ object PaymentPageAnalyzer {
             val m = MERCHANT_PRICE_SUFFIX.find(line.trim()) ?: continue
             cleanMerchant(m.groupValues[1], rules)?.let { return it }
         }
+        // 3.8) 微信支付成功页的商户名在金额正上方（支付成功 / 商户 / ¥金额）。
+        //      下方往往是广告、公益链接或营销文案，不能盖过金额上方紧邻的真实商户。
+        if (packageName == WECHAT_PACKAGE) {
+            val from = (amountIndex - 1).coerceAtLeast(0)
+            val to = (amountIndex - 3).coerceAtLeast(0)
+            for (i in from downTo to) {
+                val raw = lines.getOrNull(i) ?: continue
+                if (raw.any { it.isDigit() }) continue
+                if (rules.successMarkers.any { raw.contains(it) }) continue
+                val candidate = cleanMerchant(raw, rules) ?: continue
+                if (isUiNoise(candidate) || candidate.contains(appLabel)) continue
+                return candidate
+            }
+        }
+
         // 4) 兜底：金额下方（再不行标记下方）的第一段可信文本，跳过带数字的奖励/能量等行；
         //    优先带「店/公司/超市…」等商户特征的名称，避免把「获得森林能量」当成商户。
         var fallbackBest: String? = null
@@ -777,7 +887,7 @@ object PaymentPageAnalyzer {
                 val raw = lines[i]
                 if (raw.any { it.isDigit() }) continue
                 val candidate = cleanMerchant(raw, rules) ?: continue
-                if (isUiNoise(candidate)) continue
+                if (isUiNoise(candidate) || candidate.contains(appLabel)) continue
                 val score = merchantNameScore(candidate)
                 if (score >= 3) return candidate
                 if (score > fallbackScore) {
@@ -798,7 +908,7 @@ object PaymentPageAnalyzer {
                 if (raw.any { it.isDigit() }) continue
                 if (rules.successMarkers.any { raw.contains(it) }) continue
                 val candidate = cleanMerchant(raw, rules) ?: continue
-                if (isUiNoise(candidate)) continue
+                if (isUiNoise(candidate) || candidate.contains(appLabel)) continue
                 return candidate
             }
         }
@@ -837,8 +947,10 @@ object PaymentPageAnalyzer {
         v = v.replace(WHITESPACE, " ")
         if (v.length < 2 || v.length > 30) return null
         if (v in rules.merchantBlacklist) return null
+        if (NON_MERCHANT_PREFIXES.any { v == it || v.startsWith("$it ") || v.startsWith("$it：") || v.startsWith("$it:") }) return null
         if (v.any { it == '¥' || it == '￥' }) return null
         if (rules.merchantBadSubstrings.any { v.contains(it) }) return null
+        if (EXTRA_MERCHANT_BAD_WORDS.any { v.contains(it) }) return null
         if (v.any { it.isDigit() } && v.count { it.isDigit() } > v.length / 2) return null
         if (v.none { it.isLetter() }) return null
         return v

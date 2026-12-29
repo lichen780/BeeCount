@@ -38,3 +38,9 @@ BeeCount 是本地优先（Local-First）应用，UI 始终以本地 SQLite 与�
 本仓库基于 [TNT-Likely/BeeCount](https://github.com/TNT-Likely/BeeCount) 4.3.1 定制开发，主要增加了 Android 自动记账（无障碍 + 本地 OCR + 通知监听，不读取短信）、账单优惠金额字段（`original_amount` / `discount_amount`）、洞察页「日」标签月历（含农历与账单左滑删除）、全局 Miuix/HyperOS 风格 UI，以及自定义发布工作流。
 
 **跟进或合并上游 BeeCount 代码前，必须先完整阅读 [docs/upstream-sync.md](docs/upstream-sync.md)。** 禁止用上游文件整体覆盖本仓库的定制功能：必须保留 `android/app/src/main/kotlin/com/tntlikely/beecount/payment/` 自动记账链路、原生 Manifest/构建接入、数据库优惠字段及迁移、洞察页日视图日历改动、Miuix 主题文件和自定义发布工作流，再把上游修复手工移植进来。未经用户明确要求，不要自动执行 `git commit` 或 `git push`。
+
+## 自动记账识别回归规则（必须遵守）
+
+`docs/payment-recognition-regression.md` 记录了 23 张真实支付截图的期望识别结果，对应的自动化测试是 `android/app/src/test/kotlin/com/tntlikely/beecount/payment/PaymentScreenshotRegressionTest.kt`。
+
+**只要修改了自动记账识别范围的代码（`android/app/src/main/kotlin/com/tntlikely/beecount/payment/` 下的解析/OCR/规则/快记面板，或 `payment_rules.json`），就必须运行 `cd android && ./gradlew :app:testDevDebugUnitTest --offline`，确认 23 张截图的回归用例全部通过。** 不允许删除、弱化或跳过这些用例来迁就实现；若识别预期确实要调整，需先向用户确认并同步更新测试与文档。
