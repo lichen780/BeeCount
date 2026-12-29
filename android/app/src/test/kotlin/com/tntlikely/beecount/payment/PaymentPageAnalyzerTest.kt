@@ -97,14 +97,16 @@ class PaymentPageAnalyzerTest {
     }
 
     @Test
-    fun historicalBillDetail_isSkipped() {
+    fun historicalBillDetail_keepsPageTimeForDatabaseDuplicateCheck() {
         val lines = listOf(
             "账单详情", "零食有鸣", "-3.44", "交易成功", "订单金额", "5.00",
             "到店支付立减券", "-1.56", "支付时间", "2025-01-01 12:00:00"
         )
-        assertNull(PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules))
-        val reason = PaymentPageAnalyzer.diagnose("com.eg.android.AlipayGphone", lines, rules)
-        assertTrue(reason.contains("历史账单"))
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(3.44, c!!.amount, 0.001)
+        assertNotNull(c.occurredAtMs)
+        assertTrue(PaymentPageAnalyzer.isBeforeToday(c.occurredAtMs!!))
     }
 
     @Test

@@ -50,6 +50,15 @@ data class ExpenseSummary(
     val monthExpense: Double,
 )
 
+/** 数据库里与当前支付页「同金额 + 同日期」的已有记录。 */
+data class ExistingTransactionMatch(
+    val count: Int,
+    val happenedAtSec: Long,
+    val note: String?,
+    /** 这笔支付页所属日期是否为今天；false 表示隔天再次打开的旧订单。 */
+    val isToday: Boolean,
+)
+
 /**
  * 原地快记的数据层：在无障碍服务里直接读写 BeeCount 的本地 SQLite 数据库
  * （无需打开 App、无需 Flutter 引擎）。表结构与 Drift 生成的 v40 schema 对齐：
@@ -433,6 +442,95 @@ object PaymentQuickRecordStore {
      * 直接写入一条交易到 transactions 表，返回新行 id。
      * 失败会抛异常，由面板弹出 Toast 提示（不静默吞掉）。
      */
+    /**
+     * 按「金额 + 交易日期」查询数据库里是否已有支出记录（永久有效，只要数据库里有这条数据）。
+     * 日期按支付页上的支付时间（读不到时用当前时间）所在的本地自然日计算。
+     * 数据库不存在/读取失败时返回 null（调用方按「没有重复」继续，不阻塞记账）。
+     */
+    fun findSameAmountOnDate(
+        context: Context,
+        amount: Double,
+        atMs: Long = System.currentTimeMillis(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): ExistingTransactionMatch? {
+        if (amount <= 0.0) return null
+        val file = findDatabaseFile(context)
+        if (file == null || !file.isFile) return null
+        var db: SQLiteDatabase? = null
+        try {
+            val dayStartMs = localDayStartMs(atMs)
+            val dayEndMs = localDayEndMs(atMs)
+            val todayStartMs = localDayStartMs(nowMs)
+            val startSec = dayStartMs / 1000L
+            val endSec = dayEndMs / 1000L
+            val target = Math.round(amount * 100.0) / 100.0
+            try {
+                db = SQLiteDatabase.openDatabase(
+                    file.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READONLY,
+                )
+            } catch (_: Exception) {
+                db = SQLiteDatabase.openDatabase(
+                    file.absolutePath,
+                    null,
+                    SQLiteDatabase.OPEN_READWRITE,
+                )
+            }
+            execPragma(db, "busy_timeout = $BUSY_TIMEOUT_MS")
+            val columns = tableColumns(db, "transactions")
+            if (columns.isEmpty()) return null
+            val typeFilter = if ("type" in columns) "type = 'expense' AND " else ""
+            val orderCol = if ("happened_at" in columns) "happened_at" else "id"
+            val noteExpr = if ("note" in columns) "note" else "NULL"
+            var count = 0
+            var sampleAt = 0L
+            var sampleNote: String? = null
+            db.rawQuery(
+                "SELECT $orderCol, $noteExpr FROM transactions " +
+                    "WHERE $typeFilter ABS(amount - ?) <= 0.005 " +
+                    "AND happened_at >= ? AND happened_at < ? " +
+                    "ORDER BY happened_at DESC",
+                arrayOf(target.toString(), startSec.toString(), endSec.toString()),
+            ).use { c ->
+                count = c.count
+                if (c.moveToFirst()) {
+                    sampleAt = if (c.isNull(0)) 0L else c.getLong(0)
+                    sampleNote = if (c.isNull(1)) null else c.getString(1)
+                }
+            }
+            if (count <= 0) return null
+            return ExistingTransactionMatch(
+                count = count,
+                happenedAtSec = sampleAt,
+                note = sampleNote,
+                isToday = dayStartMs == todayStartMs,
+            )
+        } catch (_: Exception) {
+            return null
+        } finally {
+            try {
+                db?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun localDayStartMs(timeMs: Long): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = timeMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+    private fun localDayEndMs(timeMs: Long): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = localDayStartMs(timeMs)
+            add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+
     fun insertTransaction(
         context: Context,
         ledgerId: Long,

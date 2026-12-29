@@ -169,9 +169,8 @@ object PaymentPageAnalyzer {
         if (lines.any { line -> rules.rejectMarkers.any { line.contains(it) } }) return null
         // 零钱提现 / 零钱充值 / 零钱通、余额宝划转只是钱在自有账户间搬家，跳过自动弹窗。
         if (isInternalTransferPage(packageName, lines)) return null
-        // 账单详情页带明确支付时间：早于今天的属于历史账单，用户翻旧账时不能再次弹窗。
+        // 账单详情页的支付时间会随候选一起返回：是否属于历史账单/已记账，交给数据库查重与弹窗决策层。
         val pageTimeMs = findPageTimeMs(lines, nowMs)
-        if (pageTimeMs != null && isBeforeToday(pageTimeMs, nowMs)) return null
 
         var markerIndex = -1
         var marker: String? = null
@@ -249,10 +248,6 @@ object PaymentPageAnalyzer {
         }
         if (isInternalTransferPage(packageName, lines)) {
             return "微信/支付宝内的提现、零钱充值或零钱通/余额宝划转，跳过自动记账"
-        }
-        val pageTime = findPageTimeMs(lines, System.currentTimeMillis())
-        if (pageTime != null && isBeforeToday(pageTime, System.currentTimeMillis())) {
-            return "历史账单（支付时间早于今天），不自动弹窗"
         }
         var markerIndex = -1
         var marker: String? = null
@@ -622,7 +617,7 @@ object PaymentPageAnalyzer {
         }
     }
 
-    private fun isBeforeToday(timeMs: Long, nowMs: Long): Boolean {
+    fun isBeforeToday(timeMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
         val dayStart = Calendar.getInstance().apply {
             timeInMillis = nowMs
             set(Calendar.HOUR_OF_DAY, 0)

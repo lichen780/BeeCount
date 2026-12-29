@@ -4,7 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../../providers.dart';
+import '../../../providers/budget_providers.dart';
 import '../../../providers/calendar_providers.dart';
+import '../../../services/billing/post_processor.dart';
 import '../../../utils/transaction_edit_utils.dart';
 import '../../shared/transactions/transaction_list_item.dart';
 import '../../shared/resources/category_icon_adapter.dart';
@@ -88,6 +91,36 @@ class CalendarTransactions extends ConsumerWidget {
                             attachmentCount: item.attachments.length,
                             excludeFromStats: item.t.excludeFromStats,
                             excludeFromBudget: item.t.excludeFromBudget,
+                            onDelete: () async {
+                              try {
+                                await ref
+                                    .read(repositoryProvider)
+                                    .deleteTransaction(item.t.id);
+                                if (!context.mounted) return;
+                                ref.invalidate(
+                                    countsForLedgerProvider(ledgerId));
+                                ref
+                                    .read(statsRefreshProvider.notifier)
+                                    .state++;
+                                ref
+                                    .read(budgetRefreshProvider.notifier)
+                                    .state++;
+                                ref
+                                    .read(calendarRefreshProvider.notifier)
+                                    .state++;
+                                PostProcessor.sync(ref, ledgerId: ledgerId);
+                                onTransactionChanged?.call();
+                                showBeeToast(context, l.ledgersDeleted,
+                                    tone: BeeTone.success);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  showBeeToast(
+                                      context,
+                                      '${l.categoryDetailDeleteFailed}: $e',
+                                      tone: BeeTone.error);
+                                }
+                              }
+                            },
                             onTap: () async {
                               await TransactionEditUtils.editTransaction(
                                   context, ref, item.t, item.category);

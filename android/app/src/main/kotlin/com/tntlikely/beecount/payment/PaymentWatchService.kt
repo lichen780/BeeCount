@@ -137,6 +137,7 @@ open class PaymentWatchService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val pendingChecks = HashMap<String, Runnable>()
     private var pendingNotificationFallback: Runnable? = null
+    private var duplicateConfirmOverlay: PaymentDuplicateConfirmOverlay? = null
     private val retryCounts = HashMap<String, Int>()
     private val retryRunnables = HashMap<String, Runnable>()
 
@@ -424,6 +425,7 @@ open class PaymentWatchService : AccessibilityService() {
         source: String,
         sourceChannel: String,
         rules: PaymentRules,
+        confirmedDuplicate: Boolean = false,
     ) {
         dlog(
             "结果",
@@ -433,10 +435,52 @@ open class PaymentWatchService : AccessibilityService() {
                 "优惠=${candidate.discountAmount ?: "-"} 通道=$sourceChannel"
         )
 
-        val denyReason = PaymentWatchStore.decide(this, candidate, sourceChannel)
-        if (denyReason != null) {
-            dlog("去重", "跳过弹窗: $denyReason")
-            return
+        if (!confirmedDuplicate) {
+            val denyReason = PaymentWatchStore.decide(this, candidate, sourceChannel)
+            if (denyReason != null) {
+                dlog("去重", "跳过弹窗: $denyReason")
+                return
+            }
+            // 数据库永久查重：只要 transactions 里还有同金额 + 同交易日的支出记录。
+            val effectiveAtMs = candidate.occurredAtMs ?: System.currentTimeMillis()
+            val match = try {
+                PaymentQuickRecordStore.findSameAmountOnDate(this, candidate.amount, effectiveAtMs)
+            } catch (_: Exception) {
+                null
+            }
+            if (match != null) {
+                val dateText = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                    .format(java.util.Date(effectiveAtMs))
+                if (match.isToday) {
+                    dlog(
+                        "去重",
+                        "当天数据库已有相同金额和日期记录（¥${candidate.amount} · $dateText ×${match.count}），静默跳过"
+                    )
+                    return
+                }
+                dlog(
+                    "去重",
+                    "隔天再次打开已记账界面：数据库已有相同金额和日期记录" +
+                        "（¥${candidate.amount} · $dateText ×${match.count}），等待用户确认是否继续记录"
+                )
+                showDuplicateConfirm(
+                    pkg = pkg,
+                    eventTypeName = eventTypeName,
+                    candidate = candidate,
+                    source = source,
+                    sourceChannel = sourceChannel,
+                    rules = rules,
+                    occurredAtMs = effectiveAtMs,
+                    match = match,
+                )
+                return
+            }
+            if (candidate.occurredAtMs != null &&
+                PaymentPageAnalyzer.isBeforeToday(candidate.occurredAtMs)
+            ) {
+                dlog("去重", "历史账单且数据库里没有相同金额和日期记录，跳过自动弹窗")
+                return
+            }
         }
         PaymentPendingCache.clear(pkg)
         // 新识别已由原地快记面板接管；避免旧版本遗留草稿在 App 回到前台时自动打开记账页。
@@ -532,6 +576,50 @@ open class PaymentWatchService : AccessibilityService() {
                 Toast.makeText(this, "快记面板显示失败，请查看调试日志", Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    /** 隔天再次打开已记账订单：弹出「已有相同金额和日期的记录，是否记录」确认窗。 */
+    private fun showDuplicateConfirm(
+        pkg: String,
+        eventTypeName: String,
+        candidate: PaymentCandidate,
+        source: String,
+        sourceChannel: String,
+        rules: PaymentRules,
+        occurredAtMs: Long,
+        match: ExistingTransactionMatch,
+    ) {
+        if (duplicateConfirmOverlay != null) return
+        if (quickOverlay?.isShowing == true) return
+        val overlay = PaymentDuplicateConfirmOverlay(
+            context = this,
+            candidate = candidate,
+            match = match,
+            occurredAtMs = occurredAtMs,
+            onConfirm = {
+                duplicateConfirmOverlay = null
+                dlog("操作", "用户确认继续记录：已有相同金额和日期的记录")
+                showCandidate(
+                    pkg = pkg,
+                    eventTypeName = eventTypeName,
+                    candidate = candidate,
+                    source = source,
+                    sourceChannel = sourceChannel,
+                    rules = rules,
+                    confirmedDuplicate = true,
+                )
+            },
+            onCancel = {
+                duplicateConfirmOverlay = null
+                dlog("操作", "用户取消：已有相同金额和日期的记录，本次不记录")
+                PaymentWatchStore.markDismissed(this, PaymentWatchStore.signature(candidate))
+            },
+        )
+        duplicateConfirmOverlay = overlay
+        if (!overlay.show()) {
+            duplicateConfirmOverlay = null
+            dlog("异常", "显示重复记录确认窗失败")
         }
     }
 
@@ -901,6 +989,8 @@ open class PaymentWatchService : AccessibilityService() {
 
     override fun onDestroy() {
         isConnected = false
+        duplicateConfirmOverlay?.dismiss()
+        duplicateConfirmOverlay = null
         if (instance === this) instance = null
         cleanup()
         super.onDestroy()
