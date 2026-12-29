@@ -32,6 +32,7 @@ object PaymentWatchStore {
     private const val SHOW_WINDOW_MS = 90_000L
     private const val CROSS_CHANNEL_WINDOW_MS = 120_000L
     private const val SAME_PAGE_WINDOW_MS = 5 * 60_000L
+    private const val ONE_SIDE_TRADE_NO_WINDOW_MS = 20 * 60_000L
     private const val DISMISS_WINDOW_MS = 10 * 60_000L
     private const val MAX_EVENTS = 64
     private const val PENDING_TTL_MS = 15 * 60_000L
@@ -104,6 +105,9 @@ object PaymentWatchStore {
         return Integer.toHexString(letters.hashCode())
     }
 
+    /** 供数据库查重持久化使用的 OCR 页面指纹。 */
+    fun pageFingerprint(candidate: PaymentCandidate): String = pageHash(candidate)
+
     fun signature(candidate: PaymentCandidate): String {
         val amount = String.format(Locale.US, "%.2f", candidate.amount)
         val tradeNo = candidate.tradeNo?.trim().orEmpty()
@@ -144,53 +148,57 @@ object PaymentWatchStore {
     }
 
     /**
-     * 去重判定（带候选信息）：
-     * - 10 分钟内忽略过的同一签名不再打扰；
-     * - 90 秒内同一签名已弹过不重复弹；
-     * - 120 秒内不同通道（通知 ↔ 识屏）识别到同包名同金额，视为同一笔，避免双弹窗；
-     * - 无交易号时，同包名 + 同金额 + 同商户 + 同页面指纹在 5 分钟内只弹一次，
-     *   解决用户停留在成功页超过 5 分钟后再次触发的问题。有交易号时以交易号为准。
-     * @param source "识屏" 或 "通知"
+     * 去重检查（只读，不登记展示）：返回 null 表示可以继续判断是否真正弹窗。
+     * 供调用方在数据库查重 / 历史账单判断之后再调用 [markShown]，避免“没弹窗却占用了 90 秒冷却”。
      */
     @Synchronized
-    fun decide(context: Context, candidate: PaymentCandidate, source: String): String? {
+    fun checkDeny(context: Context, candidate: PaymentCandidate, source: String): String? {
         val now = System.currentTimeMillis()
         val signature = signature(candidate)
         val dismissed = readMap(context, KEY_DISMISSED)
         prune(dismissed, now, DISMISS_WINDOW_MS)
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
-        val events = readEvents(context)
-        val trimmed = events.filter { now - it.at in 0..DISMISS_WINDOW_MS }.takeLast(MAX_EVENTS)
+        val trimmed = readEvents(context)
+            .filter { now - it.at in 0..DISMISS_WINDOW_MS }
+            .takeLast(MAX_EVENTS)
 
         if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
-            writeMap(context, KEY_RECENT, recent)
-            writeMap(context, KEY_DISMISSED, dismissed)
-            saveEvents(context, trimmed)
             return "10 分钟内已忽略过同一笔付款"
         }
         if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true ||
             trimmed.any { it.key == signature && now - it.at <= SHOW_WINDOW_MS }
         ) {
-            writeMap(context, KEY_RECENT, recent)
-            writeMap(context, KEY_DISMISSED, dismissed)
-            saveEvents(context, trimmed)
             return "90 秒内已弹过同一笔付款"
         }
         val currentPage = pageHash(candidate)
         val currentMerchant = candidate.merchant?.trim().orEmpty()
+        // 两边都有交易单号且不一致：已经是两笔不同的付款，跨通道“同金额/同商户”兜底不能合并。
+        val candidateTradeNo = candidate.tradeNo?.trim().orEmpty()
         // 跨通道同金额：通知和识屏可能只有一个通道带商户/单号，按包名+金额+短窗合并
         trimmed.lastOrNull { e ->
             e.source != source &&
                 e.packageName == candidate.packageName &&
                 kotlin.math.abs(e.amount - candidate.amount) <= 0.005 &&
                 now - e.at in 0..CROSS_CHANNEL_WINDOW_MS &&
+                !tradeNoConflict(candidate.tradeNo, e.tradeNo) &&
                 (e.merchant.isBlank() || currentMerchant.isBlank() || merchantMatch(e.merchant, currentMerchant))
         }?.let {
-            writeMap(context, KEY_RECENT, recent)
-            writeMap(context, KEY_DISMISSED, dismissed)
-            saveEvents(context, trimmed)
             return "120 秒内另一通道已识别同一笔付款"
+        }
+        // 一侧读到交易单号、另一侧没读到（常见于结果页与账单详情页各读一次）：
+        // 同应用 + 同金额 + 双方商户都明确且匹配时放宽到 20 分钟，避免隔几分钟打开详情页被重复弹窗。
+        trimmed.lastOrNull { e ->
+            val otherTradeNo = e.tradeNo?.trim().orEmpty()
+            e.packageName == candidate.packageName &&
+                kotlin.math.abs(e.amount - candidate.amount) <= 0.005 &&
+                now - e.at in 0..ONE_SIDE_TRADE_NO_WINDOW_MS &&
+                candidateTradeNo.isEmpty() != otherTradeNo.isEmpty() &&
+                merchantComparable(currentMerchant) &&
+                merchantComparable(e.merchant) &&
+                merchantMatch(e.merchant, currentMerchant)
+        }?.let {
+            return "20 分钟内已识别同一笔付款（一侧读到交易单号）"
         }
         if (candidate.tradeNo.isNullOrBlank()) {
             trimmed.lastOrNull { e ->
@@ -201,15 +209,30 @@ object PaymentWatchStore {
                     now - e.at in 0..SAME_PAGE_WINDOW_MS &&
                     (e.merchant.isBlank() || currentMerchant.isBlank() || merchantMatch(e.merchant, currentMerchant))
             }?.let {
-                writeMap(context, KEY_RECENT, recent)
-                writeMap(context, KEY_DISMISSED, dismissed)
-                saveEvents(context, trimmed)
                 return "5 分钟内同一支付页面已识别过，不重复弹窗"
             }
         }
+        return null
+    }
+
+    /** 确认真正展示弹窗（快记面板 / 重复确认窗）后登记展示时间，供后续去重使用。 */
+    @Synchronized
+    fun markShown(context: Context, candidate: PaymentCandidate, source: String) {
+        val now = System.currentTimeMillis()
+        val signature = signature(candidate)
+        val dismissed = readMap(context, KEY_DISMISSED)
+        prune(dismissed, now, DISMISS_WINDOW_MS)
+        val recent = readMap(context, KEY_RECENT)
+        prune(recent, now, SHOW_WINDOW_MS)
         recent[signature] = now
         writeMap(context, KEY_RECENT, recent)
         writeMap(context, KEY_DISMISSED, dismissed)
+
+        val trimmed = readEvents(context)
+            .filter { now - it.at in 0..DISMISS_WINDOW_MS }
+            .takeLast(MAX_EVENTS)
+        val currentPage = pageHash(candidate)
+        val currentMerchant = candidate.merchant?.trim().orEmpty()
         val next = (trimmed + RecentCapture(
             key = signature,
             packageName = candidate.packageName,
@@ -221,6 +244,23 @@ object PaymentWatchStore {
             at = now,
         )).takeLast(MAX_EVENTS)
         saveEvents(context, next)
+    }
+
+    /**
+     * 去重判定（带候选信息）：返回 null 表示可以弹卡片并顺手登记展示。
+     * 规则：
+     * - 10 分钟内忽略过的同一签名不再打扰；
+     * - 90 秒内同一签名已弹过不重复弹；
+     * - 120 秒内不同通道（通知 ↔ 识屏）识别到同包名同金额，视为同一笔，避免双弹窗；
+     * - 无交易号时，同包名 + 同金额 + 同商户 + 同页面指纹在 5 分钟内只弹一次，
+     *   解决用户停留在成功页超过 5 分钟后再次触发的问题。有交易号时以交易号为准。
+     * @param source "识屏" 或 "通知"
+     */
+    @Synchronized
+    fun decide(context: Context, candidate: PaymentCandidate, source: String): String? {
+        val deny = checkDeny(context, candidate, source)
+        if (deny != null) return deny
+        markShown(context, candidate, source)
         return null
     }
 
@@ -232,6 +272,12 @@ object PaymentWatchStore {
     private fun merchantMatch(a: String, b: String): Boolean {
         if (!merchantComparable(a) || !merchantComparable(b)) return true
         return a.contains(b) || b.contains(a)
+    }
+
+    private fun tradeNoConflict(a: String?, b: String?): Boolean {
+        val x = a?.trim().orEmpty()
+        val y = b?.trim().orEmpty()
+        return x.isNotEmpty() && y.isNotEmpty() && x != y
     }
 
     private fun readEvents(context: Context): List<RecentCapture> {

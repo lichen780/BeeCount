@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 
 /** 底部快记面板里可选的账本。 */
@@ -50,13 +51,14 @@ data class ExpenseSummary(
     val monthExpense: Double,
 )
 
-/** 数据库里与当前支付页「同金额 + 同日期」的已有记录。 */
+/** 数据库里与当前支付页相关的已有记录（交易单号 / OCR 页面指纹 / 商户 / 旧版备注匹配）。 */
 data class ExistingTransactionMatch(
     val count: Int,
     val happenedAtSec: Long,
     val note: String?,
     /** 这笔支付页所属日期是否为今天；false 表示隔天再次打开的旧订单。 */
     val isToday: Boolean,
+    val matchReason: String = "相同金额和日期",
 )
 
 /**
@@ -72,6 +74,7 @@ object PaymentQuickRecordStore {
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val KEY_CURRENT_LEDGER = "flutter.current_ledger_id"
     private const val BUSY_TIMEOUT_MS = 5000
+    private const val META_TABLE = "payment_capture_meta"
 
     /**
      * BeeCount 通过 path_provider.getApplicationDocumentsDirectory() 拿到的是
@@ -439,20 +442,18 @@ object PaymentQuickRecordStore {
     }
 
     /**
-     * 直接写入一条交易到 transactions 表，返回新行 id。
-     * 失败会抛异常，由面板弹出 Toast 提示（不静默吞掉）。
+     * 查询数据库里是否已有与当前支付页相关的支出记录。
+     * 优先级：交易单号（持久化在 payment_capture_meta）→ OCR 页面指纹 → 同应用同商户同金额日期；
+     * 旧版本/手动记录没有元数据时，退回归一化备注中的商户匹配。
+     * 只是金额和日期碰巧相同、但交易单号/商户/页面指纹不同的记录，不算同一笔，仍会弹窗。
      */
-    /**
-     * 按「金额 + 交易日期」查询数据库里是否已有支出记录（永久有效，只要数据库里有这条数据）。
-     * 日期按支付页上的支付时间（读不到时用当前时间）所在的本地自然日计算。
-     * 数据库不存在/读取失败时返回 null（调用方按「没有重复」继续，不阻塞记账）。
-     */
-    fun findSameAmountOnDate(
+    fun findRelatedTransaction(
         context: Context,
-        amount: Double,
-        atMs: Long = System.currentTimeMillis(),
+        candidate: PaymentCandidate,
+        atMs: Long = candidate.occurredAtMs ?: System.currentTimeMillis(),
         nowMs: Long = System.currentTimeMillis(),
     ): ExistingTransactionMatch? {
+        val amount = candidate.amount
         if (amount <= 0.0) return null
         val file = findDatabaseFile(context)
         if (file == null || !file.isFile) return null
@@ -480,23 +481,105 @@ object PaymentQuickRecordStore {
             execPragma(db, "busy_timeout = $BUSY_TIMEOUT_MS")
             val columns = tableColumns(db, "transactions")
             if (columns.isEmpty()) return null
-            val typeFilter = if ("type" in columns) "type = 'expense' AND " else ""
-            val orderCol = if ("happened_at" in columns) "happened_at" else "id"
-            val noteExpr = if ("note" in columns) "note" else "NULL"
+            val hasMeta = META_TABLE in tableNames(db)
+            val tradeNo = candidate.tradeNo?.trim().orEmpty()
+            val packageName = candidate.packageName.trim()
+            val currentPage = PaymentWatchStore.pageFingerprint(candidate)
+            val currentMerchant = candidate.merchant?.trim().orEmpty()
+
+            // 1) 交易单号完全一致：最强证据，不受日期/金额是否被用户改过影响。
+            if (hasMeta && tradeNo.isNotEmpty()) {
+                var count = 0
+                var sampleAt = 0L
+                var sampleNote: String? = null
+                db.rawQuery(
+                    "SELECT t.happened_at, t.note FROM $META_TABLE m " +
+                        "JOIN transactions t ON t.id = m.transaction_id " +
+                        "WHERE t.type = 'expense' AND m.package_name = ? AND m.trade_no = ? " +
+                        "ORDER BY t.happened_at DESC",
+                    arrayOf(packageName, tradeNo),
+                ).use { c ->
+                    count = c.count
+                    if (c.moveToFirst()) {
+                        sampleAt = if (c.isNull(0)) 0L else c.getLong(0)
+                        sampleNote = if (c.isNull(1)) null else c.getString(1)
+                    }
+                }
+                if (count > 0) {
+                    return ExistingTransactionMatch(
+                        count = count,
+                        happenedAtSec = sampleAt,
+                        note = sampleNote,
+                        isToday = dayStartMs == todayStartMs,
+                        matchReason = "相同交易单号",
+                    )
+                }
+            }
+
+            // 2) 同金额同日期范围内，结合持久化的支付元数据判断是不是同一笔。
+            val selectMeta = if (hasMeta) {
+                ", CASE WHEN m.transaction_id IS NULL THEN 0 ELSE 1 END, " +
+                    "m.package_name, m.trade_no, m.merchant, m.page_hash"
+            } else {
+                ", 0, NULL, NULL, NULL, NULL"
+            }
+            val joinMeta = if (hasMeta) {
+                " LEFT JOIN $META_TABLE m ON m.transaction_id = t.id "
+            } else {
+                ""
+            }
             var count = 0
             var sampleAt = 0L
             var sampleNote: String? = null
+            var reason: String? = null
             db.rawQuery(
-                "SELECT $orderCol, $noteExpr FROM transactions " +
-                    "WHERE $typeFilter ABS(amount - ?) <= 0.005 " +
-                    "AND happened_at >= ? AND happened_at < ? " +
-                    "ORDER BY happened_at DESC",
+                "SELECT t.happened_at, t.note$selectMeta FROM transactions t$joinMeta " +
+                    "WHERE t.type = 'expense' AND ABS(t.amount - ?) <= 0.005 " +
+                    "AND t.happened_at >= ? AND t.happened_at < ? " +
+                    "ORDER BY t.happened_at DESC",
                 arrayOf(target.toString(), startSec.toString(), endSec.toString()),
             ).use { c ->
-                count = c.count
-                if (c.moveToFirst()) {
-                    sampleAt = if (c.isNull(0)) 0L else c.getLong(0)
-                    sampleNote = if (c.isNull(1)) null else c.getString(1)
+                while (c.moveToNext()) {
+                    val rowAt = if (c.isNull(0)) 0L else c.getLong(0)
+                    val rowNote = if (c.isNull(1)) null else c.getString(1)
+                    val rowHasMeta = !c.isNull(2) && c.getInt(2) != 0
+                    var matched: String? = null
+                    if (rowHasMeta) {
+                        val rowPkg = c.getString(3)?.trim().orEmpty()
+                        val rowTradeNo = c.getString(4)?.trim().orEmpty()
+                        val rowMerchant = c.getString(5)?.trim().orEmpty()
+                        val rowPage = c.getString(6)?.trim().orEmpty()
+                        if (rowPkg.isNotEmpty() && rowPkg != packageName) {
+                            continue
+                        }
+                        if (tradeNo.isNotEmpty() && rowTradeNo.isNotEmpty() && rowTradeNo != tradeNo) {
+                            // 同金额同日期但交易单号不同：确定是另一笔，不能当成重复。
+                            continue
+                        }
+                        matched = when {
+                            tradeNo.isNotEmpty() && rowTradeNo == tradeNo -> "相同交易单号"
+                            currentPage.isNotEmpty() && rowPage == currentPage -> "相同 OCR 页面指纹"
+                            merchantMatch(rowMerchant, currentMerchant) -> "相同应用、商户与金额日期"
+                            currentMerchant.isBlank() && rowMerchant.isBlank() -> "相同应用与金额日期"
+                            else -> null
+                        }
+                    } else {
+                        // 旧版本记录或手动记账没有支付指纹：按备注里的商户做保守匹配。
+                        val note = rowNote?.trim().orEmpty()
+                        matched = when {
+                            currentMerchant.isBlank() -> "相同金额和日期"
+                            noteContainsMerchant(note, currentMerchant) -> "备注商户与金额日期匹配"
+                            else -> null
+                        }
+                    }
+                    if (matched != null) {
+                        count++
+                        if (reason == null) {
+                            reason = matched
+                            sampleAt = rowAt
+                            sampleNote = rowNote
+                        }
+                    }
                 }
             }
             if (count <= 0) return null
@@ -505,6 +588,7 @@ object PaymentQuickRecordStore {
                 happenedAtSec = sampleAt,
                 note = sampleNote,
                 isToday = dayStartMs == todayStartMs,
+                matchReason = reason ?: "相同金额和日期",
             )
         } catch (_: Exception) {
             return null
@@ -514,6 +598,28 @@ object PaymentQuickRecordStore {
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun merchantComparable(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.length < 2) return false
+        return trimmed !in setOf("微信支付", "支付宝", "云闪付", "未知商户", "支付", "消费")
+    }
+
+    private fun merchantMatch(a: String, b: String): Boolean {
+        if (!merchantComparable(a) || !merchantComparable(b)) return false
+        val x = a.trim()
+        val y = b.trim()
+        return x.contains(y) || y.contains(x)
+    }
+
+    private fun noteContainsMerchant(note: String, merchant: String): Boolean {
+        if (!merchantComparable(merchant)) return false
+        if (note.isBlank()) return false
+        if (note.contains(merchant) || merchant.contains(note)) return true
+        // 默认备注格式为「支付宝 · 商户名」，去掉前缀后再比一次。
+        val tail = note.substringAfter("·", "").trim().trimStart('-', ' ').trim()
+        return tail.length >= 2 && (tail.contains(merchant) || merchant.contains(tail))
     }
 
     private fun localDayStartMs(timeMs: Long): Long =
@@ -531,6 +637,10 @@ object PaymentQuickRecordStore {
             add(Calendar.DAY_OF_YEAR, 1)
         }.timeInMillis
 
+    /**
+     * 直接写入一条交易到 transactions 表，返回新行 id。
+     * 失败会抛异常，由面板弹出 Toast 提示（不静默吞掉）。
+     */
     fun insertTransaction(
         context: Context,
         ledgerId: Long,
@@ -543,6 +653,10 @@ object PaymentQuickRecordStore {
         happenedAtSec: Long,
         originalAmount: Double? = null,
         discountAmount: Double? = null,
+        tradeNo: String? = null,
+        merchant: String? = null,
+        pageHash: String? = null,
+        packageName: String? = null,
     ): Long {
         val file = dbFile(context)
         if (!file.isFile) throw IllegalStateException("找不到 BeeCount 数据库，请先打开一次蜜蜂记账")
@@ -578,8 +692,8 @@ object PaymentQuickRecordStore {
                     if (key !in transactionColumns) values.remove(key)
                 }
             }
-            try {
-                return db.insertOrThrow("transactions", null, values)
+            val rowId = try {
+                db.insertOrThrow("transactions", null, values)
             } catch (e: android.database.sqlite.SQLiteException) {
                 val msg = e.message ?: ""
                 // 兼容 v30 之前没有 currency_code / native_amount 列的旧库：去掉两列重试一次
@@ -588,16 +702,73 @@ object PaymentQuickRecordStore {
                 ) {
                     values.remove("currency_code")
                     values.remove("native_amount")
-                    return db.insertOrThrow("transactions", null, values)
+                    db.insertOrThrow("transactions", null, values)
+                } else {
+                    throw e
                 }
-                throw e
             }
+            // 持久化支付页指纹/交易单号，供后续识别时判断数据库里是不是同一笔，
+            // 避免只凭「同金额 + 同日期」把另一笔付款误判成重复记录。
+            try {
+                val pkg = packageName?.trim().orEmpty()
+                val normalizedTradeNo = tradeNo?.trim().orEmpty()
+                val normalizedMerchant = merchant?.trim().orEmpty()
+                val normalizedPage = pageHash?.trim().orEmpty()
+                if (pkg.isNotEmpty() &&
+                    (normalizedTradeNo.isNotEmpty() || normalizedMerchant.isNotEmpty() || normalizedPage.isNotEmpty())
+                ) {
+                    ensurePaymentMetaTable(db)
+                    val amountText = String.format(Locale.US, "%.2f", amount)
+                    val signature = if (normalizedTradeNo.isNotEmpty()) {
+                        "$pkg|$amountText|$normalizedTradeNo"
+                    } else {
+                        "$pkg|$amountText|$normalizedMerchant|$normalizedPage"
+                    }
+                    val meta = ContentValues().apply {
+                        put("transaction_id", rowId)
+                        put("package_name", pkg)
+                        put("amount", amount)
+                        put("trade_no", normalizedTradeNo.takeIf { it.isNotEmpty() })
+                        put("merchant", normalizedMerchant.takeIf { it.isNotEmpty() })
+                        put("page_hash", normalizedPage.takeIf { it.isNotEmpty() })
+                        put("signature", signature)
+                        put("happened_at", happenedAtSec)
+                        put("created_at", System.currentTimeMillis())
+                    }
+                    db.insertWithOnConflict(
+                        META_TABLE,
+                        null,
+                        meta,
+                        SQLiteDatabase.CONFLICT_REPLACE,
+                    )
+                }
+            } catch (e: Exception) {
+                PaymentWatchDebug.log(context, "去重", "记录支付指纹失败: ${e.message}")
+            }
+            return rowId
         } finally {
             try {
                 db?.close()
             } catch (_: Exception) {
             }
         }
+    }
+
+    private fun ensurePaymentMetaTable(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS $META_TABLE (" +
+                "transaction_id INTEGER PRIMARY KEY, " +
+                "package_name TEXT, amount REAL, trade_no TEXT, merchant TEXT, " +
+                "page_hash TEXT, signature TEXT, happened_at INTEGER, created_at INTEGER)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_payment_capture_meta_trade_no " +
+                "ON $META_TABLE(package_name, trade_no)"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_payment_capture_meta_signature " +
+                "ON $META_TABLE(package_name, signature)"
+        )
     }
 
     private fun execPragma(db: SQLiteDatabase, pragma: String) {

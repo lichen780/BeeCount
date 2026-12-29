@@ -28,7 +28,10 @@ import com.tntlikely.beecount.LoggerPlugin
  * - 拖动标题栏可上下移动，点「收起」缩成一行，「复制」把完整报告写进剪贴板，「分享」拉起系统分享；
  * - 窗口本身不抢焦点（FLAG_NOT_FOCUSABLE），点窗口以外区域仍然正常操作支付 App。
  */
-class PaymentDebugOverlay(private val context: Context) {
+class PaymentDebugOverlay(
+    private val context: Context,
+    private val onClose: (() -> Unit)? = null,
+) {
 
     companion object {
         private const val TAG = "PaymentWatch"
@@ -124,6 +127,11 @@ class PaymentDebugOverlay(private val context: Context) {
         header.addView(actionButton("复制", accent) { copyReport() })
         header.addView(actionButton("分享", accent) { shareReport() })
         header.addView(actionButton("清空", danger) { clearLogs() })
+        header.addView(
+            actionButton("✕", titleColor) { closeWindow() }.apply {
+                contentDescription = "关闭调试日志窗"
+            }
+        )
 
         container.addView(
             header,
@@ -315,6 +323,11 @@ class PaymentDebugOverlay(private val context: Context) {
             root = null
             LoggerPlugin.warning(TAG, "显示调试日志悬浮窗失败: ${e.message}")
         }
+    }
+
+    private fun closeWindow() {
+        dismiss()
+        onClose?.invoke()
     }
 
     fun dismiss() {

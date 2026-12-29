@@ -1298,6 +1298,10 @@ class PaymentQuickRecordOverlay(
                 happenedAtSec = happenedAtSec,
                 originalAmount = originalAmount,
                 discountAmount = discountAmount,
+                tradeNo = candidate.tradeNo,
+                merchant = candidate.merchant,
+                pageHash = PaymentWatchStore.pageFingerprint(candidate),
+                packageName = candidate.packageName,
             )
             PaymentWatchDebug.log(
                 context,

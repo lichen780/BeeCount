@@ -80,7 +80,7 @@ class PaymentDuplicateConfirmOverlay(
 
         card.addView(
             TextView(context).apply {
-                text = "已有相同金额和日期的记录"
+                text = "已有${match.matchReason}的记录"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
                 setTextColor(ink)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD

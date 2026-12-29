@@ -145,6 +145,7 @@ open class PaymentWatchService : AccessibilityService() {
     private var quickOverlay: PaymentQuickRecordOverlay? = null
     private var quickOverlayPkg: String? = null
     private var debugOverlay: PaymentDebugOverlay? = null
+    private var debugOverlaySuppressed = false
 
     // 微信截图 OCR（直接识别；节点为空时也作为兜底）
     private var screenOcr: PaymentScreenOcr? = null
@@ -215,9 +216,11 @@ open class PaymentWatchService : AccessibilityService() {
         }
         try {
             if (PaymentWatchDebug.isEnabled(this)) {
-                val existing = debugOverlay ?: PaymentDebugOverlay(this).also { debugOverlay = it }
+                if (debugOverlaySuppressed) return
+                val existing = debugOverlay ?: createDebugOverlay()
                 existing.show()
             } else {
+                debugOverlaySuppressed = false
                 debugOverlay?.dismiss()
                 debugOverlay = null
             }
@@ -436,15 +439,16 @@ open class PaymentWatchService : AccessibilityService() {
         )
 
         if (!confirmedDuplicate) {
-            val denyReason = PaymentWatchStore.decide(this, candidate, sourceChannel)
+            val denyReason = PaymentWatchStore.checkDeny(this, candidate, sourceChannel)
             if (denyReason != null) {
                 dlog("去重", "跳过弹窗: $denyReason")
                 return
             }
-            // 数据库永久查重：只要 transactions 里还有同金额 + 同交易日的支出记录。
+            // 数据库关联查重：优先按交易单号 / OCR 页面指纹 / 同应用同商户匹配；
+            // 同金额同日但交易单号或商户不同的记录，不算同一笔，仍会弹窗。
             val effectiveAtMs = candidate.occurredAtMs ?: System.currentTimeMillis()
             val match = try {
-                PaymentQuickRecordStore.findSameAmountOnDate(this, candidate.amount, effectiveAtMs)
+                PaymentQuickRecordStore.findRelatedTransaction(this, candidate, effectiveAtMs)
             } catch (_: Exception) {
                 null
             }
@@ -454,15 +458,16 @@ open class PaymentWatchService : AccessibilityService() {
                 if (match.isToday) {
                     dlog(
                         "去重",
-                        "当天数据库已有相同金额和日期记录（¥${candidate.amount} · $dateText ×${match.count}），静默跳过"
+                        "当天数据库已有相关记录（¥${candidate.amount} · $dateText ×${match.count} · ${match.matchReason}），静默跳过"
                     )
                     return
                 }
                 dlog(
                     "去重",
-                    "隔天再次打开已记账界面：数据库已有相同金额和日期记录" +
-                        "（¥${candidate.amount} · $dateText ×${match.count}），等待用户确认是否继续记录"
+                    "隔天再次打开已记账界面：数据库已有相关记录" +
+                        "（¥${candidate.amount} · $dateText ×${match.count} · ${match.matchReason}），等待用户确认是否继续记录"
                 )
+                PaymentWatchStore.markShown(this, candidate, sourceChannel)
                 showDuplicateConfirm(
                     pkg = pkg,
                     eventTypeName = eventTypeName,
@@ -475,12 +480,9 @@ open class PaymentWatchService : AccessibilityService() {
                 )
                 return
             }
-            if (candidate.occurredAtMs != null &&
-                PaymentPageAnalyzer.isBeforeToday(candidate.occurredAtMs)
-            ) {
-                dlog("去重", "历史账单且数据库里没有相同金额和日期记录，跳过自动弹窗")
-                return
-            }
+            // 数据库里没有相同金额和日期的记录时，无论页面是当天还是历史账单都弹出快记面板；
+            // 确定要展示时才登记冷却，避免静默跳过却误占 90 秒去重窗口。
+            PaymentWatchStore.markShown(this, candidate, sourceChannel)
         }
         PaymentPendingCache.clear(pkg)
         // 新识别已由原地快记面板接管；避免旧版本遗留草稿在 App 回到前台时自动打开记账页。
@@ -812,11 +814,17 @@ open class PaymentWatchService : AccessibilityService() {
         }
     }
 
+    private fun createDebugOverlay(): PaymentDebugOverlay =
+        PaymentDebugOverlay(this) {
+            debugOverlay = null
+            debugOverlaySuppressed = true
+        }.also { debugOverlay = it }
+
     private fun restoreDebugOverlay(hadDebugOverlay: Boolean) {
-        if (!hadDebugOverlay) return
+        if (!hadDebugOverlay || debugOverlaySuppressed) return
         if (!PaymentWatchDebug.isEnabled(this)) return
         try {
-            val existing = debugOverlay ?: PaymentDebugOverlay(this).also { debugOverlay = it }
+            val existing = debugOverlay ?: createDebugOverlay()
             existing.show()
         } catch (_: Exception) {
         }

@@ -28,9 +28,9 @@
 | `PaymentWatchService.kt` | 无障碍服务主流程：监听目标 App 页面事件、读无障碍节点、截屏 OCR、通知回退、调用分析器、去重、数据库查重、弹快记/重复确认窗 | 核心文件，尽量保留本仓库版本；只移植上游独立的兼容修复 |
 | `PaymentPageAnalyzer.kt` | 识别规则：支付成功页判定、收银台待支付嗅探、金额/原价/优惠/商户/支付方式/交易号/支付时间解析、内部划转过滤、历史账单判断 | 规则相关改动优先保留；修改后同步补 `PaymentPageAnalyzerTest` |
 | `PaymentPending.kt` | 收银台待支付缓存（TTL 120 秒，结果页金额冲突时丢弃） | 保留 |
-| `PaymentQuickRecordStore.kt` | 直接读写 BeeCount SQLite：读账本/分类/账户、写入交易、查询同金额同日支出（永久查重） | 上游若改数据库结构需同步表名/字段 |
+| `PaymentQuickRecordStore.kt` | 直接读写 BeeCount SQLite：读账本/分类/账户、写入交易、按交易单号/OCR 指纹/商户查询相关支出（元数据表 `payment_capture_meta` 持久化，个人备份表） | 上游若改数据库结构需同步表名/字段 |
 | `PaymentQuickRecordOverlay.kt` | 原地底部快记面板：金额、分类宫格、二级分类、优惠展示、保存/保存并存下一笔 | 保留并兼容上游 UI 组件 |
-| `PaymentDuplicateConfirmOverlay.kt` | 隔天重复订单确认全屏浮窗：「已有相同金额和日期的记录」→ 取消 / 是，继续记录 | 保留 |
+| `PaymentDuplicateConfirmOverlay.kt` | 隔天重复订单确认全屏浮窗：「已有相关记录的确认」（交易单号/OCR 指纹/商户匹配）→ 取消 / 是，继续记录 | 保留 |
 | `PaymentWatchStore.kt` | 事件去重：交易号 / 金额 / 商户 / 页面指纹，90 秒同签名冷却、5 分钟同页冷却、10 分钟忽略、跨通道 120 秒合并 | 保留 |
 | `PaymentNotificationListenerService.kt` / `PaymentNotificationParser.kt` | 通知监听补充通道：只监听用户勾选的支付 App，离线严格解析已完成消费通知，过滤待支付/失败/退款/收款/转账/提现/还款/验证码/营销 | 不读取短信；保留 |
 | `PaymentRules.kt` / `PaymentRulesStore.kt` | 云端规则模型、拉取、缓存、代理回退、合并 | 规则结构变更需兼容旧缓存并保持 `payment_rules.json` 紧凑 |
@@ -57,7 +57,7 @@
 3. 持久判重：**以 BeeCount 数据库 `transactions` 为准，永久有效**，条件为 `type='expense'` 且 `ABS(amount - 候选金额) <= 0.005` 且同一本地自然日（候选的 `occurredAtMs`，缺省为当前时间）。不再使用 30 天偏好账本。
 4. 当天重复打开：查重命中且 `isToday` → 静默跳过。
 5. 隔天重复打开：查重命中且非今天 → 弹 `PaymentDuplicateConfirmOverlay`；点「是」走 `confirmedDuplicate=true` 正常弹快记面板；点「取消」不写库，仅 `markDismissed`。
-6. 历史账单且数据库无同金额同日期记录 → 跳过自动弹窗，避免误记。
+6. 数据库无相关记录（交易单号 / OCR 页面指纹 / 同应用同商户 / 旧备注商户均不匹配）→ 无论当天还是历史账单都弹快记面板；有当天相关记录静默跳过，有历史相关记录弹重复确认。
 7. 收银台待支付缓存 TTL 120 秒；跨通道 120 秒合并；同签名 90 秒冷却；同页 5 分钟冷却。
 8. 原地快记直写 SQLite 时同时写入 `amount`、`native_amount`、`original_amount`、`discount_amount` 等字段，并刷新统计/预算/同步。
 
@@ -159,7 +159,7 @@ cd android && ./gradlew :app:testDevDebugUnitTest --offline
 - 微信/支付宝支付成功页能识别金额、商户、原价、优惠并弹出原地快记面板
 - 微信支付成功页商户在金额上方、银行名不误当商户
 - 收银台待支付页先缓存，结果页缺失商户/金额时能补全
-- 同一订单当天再次打开始终静默；隔天再打开弹「已有相同金额和日期的记录」；点「是」弹快记面板，点「取消」不写库
+- 同一订单当天再次打开始终静默；隔天再打开弹「已有相关记录」确认窗；点「是」弹快记面板，点「取消」不写库
 - 通知监听只对已勾选 App 生效，不读短信；通知与 OCR 同一笔只弹一次
 - 快记保存后数据库写入 `original_amount` / `discount_amount`；在首页或洞察页删除该笔后，再次打开同一支付页会重新识别
 - 洞察页「日」标签月历、农历、当日账单左滑删除、统计刷新正常
