@@ -144,6 +144,7 @@ open class PaymentWatchService : AccessibilityService() {
     private val retryDelaysMs = longArrayOf(400, 800, 1400)
     private var quickOverlay: PaymentQuickRecordOverlay? = null
     private var quickOverlayPkg: String? = null
+    private var quickOverlayCandidate: PaymentCandidate? = null
     private var debugOverlay: PaymentDebugOverlay? = null
     private var debugOverlaySuppressed = false
 
@@ -247,14 +248,23 @@ open class PaymentWatchService : AccessibilityService() {
             else -> event.eventType.toString()
         }
 
+        // 新的窗口状态变化说明页面已切换/重新显示：清掉关闭面板的短冷却，
+        // 只要数据库里还没有这笔记录，重新显示该页面就要再次弹窗。
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            PaymentWatchStore.clearDismissedForPackage(this, pkg)
+        }
+
         // 快记面板还开着时用户切到了别的监听 App（如微信→淘宝）：收起面板，避免盖在别的页面上
         val shownPkg = quickOverlayPkg
         if (shownPkg != null && pkg != shownPkg &&
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) {
+            val unsaved = quickOverlayCandidate
             quickOverlay?.dismiss(notifyDismissed = false)
             quickOverlay = null
             quickOverlayPkg = null
+            quickOverlayCandidate = null
+            if (unsaved != null) PaymentWatchStore.clearShown(this, unsaved)
             dlog("弹窗", "切换到了其他 App（$pkg），已收起未保存的快记面板")
         }
 
@@ -548,6 +558,7 @@ open class PaymentWatchService : AccessibilityService() {
             onSaved = { summary ->
                 quickOverlay = null
                 quickOverlayPkg = null
+                quickOverlayCandidate = null
                 PaymentPendingCache.clear(candidate.packageName)
                 dlog("操作", "已点「保存账单」：直接写入数据库，未跳转 App: $summary")
                 PaymentWatchStore.recordNativeSave(this, summary, candidate.appLabel, candidate.amount)
@@ -560,18 +571,24 @@ open class PaymentWatchService : AccessibilityService() {
             onDismissed = {
                 quickOverlay = null
                 quickOverlayPkg = null
+                quickOverlayCandidate = null
                 PaymentPendingCache.clear(candidate.packageName)
-                dlog("操作", "快记面板关闭（忽略/✕/返回/超时），10 分钟内不再打扰同一笔")
+                // 用户没有点保存：撤销展示登记，只保留 4 秒短冷却吞掉关闭面板引发的当次事件；
+                // 数据库里仍没有这笔记录时，下次重新显示页面必须再次弹窗。
+                PaymentWatchStore.clearShown(this, candidate)
                 PaymentWatchStore.markDismissed(this, signature)
+                dlog("操作", "快记面板关闭但未保存，已清除展示去重记录；下次重新显示该页面会再次弹窗")
             },
         )
         quickOverlay = panel
         quickOverlayPkg = candidate.packageName
+        quickOverlayCandidate = candidate
         try {
             panel.show()
         } catch (e: Exception) {
             quickOverlay = null
             quickOverlayPkg = null
+            quickOverlayCandidate = null
             LoggerPlugin.warning(TAG, "显示原地快记面板失败: ${e.message}")
             dlog("异常", "显示原地快记面板失败: ${e.javaClass.simpleName}: ${e.message}")
             try {
@@ -615,6 +632,7 @@ open class PaymentWatchService : AccessibilityService() {
             onCancel = {
                 duplicateConfirmOverlay = null
                 dlog("操作", "用户取消：已有相同金额和日期的记录，本次不记录")
+                PaymentWatchStore.clearShown(this, candidate)
                 PaymentWatchStore.markDismissed(this, PaymentWatchStore.signature(candidate))
             },
         )
@@ -975,9 +993,12 @@ open class PaymentWatchService : AccessibilityService() {
         retryRunnables.clear()
         retryCounts.clear()
         handler.removeCallbacksAndMessages(null)
+        val unsaved = quickOverlayCandidate
         quickOverlay?.dismiss(notifyDismissed = false)
         quickOverlay = null
         quickOverlayPkg = null
+        quickOverlayCandidate = null
+        if (unsaved != null) PaymentWatchStore.clearShown(this, unsaved)
         debugOverlay?.dismiss()
         debugOverlay = null
         ocrInFlight = false

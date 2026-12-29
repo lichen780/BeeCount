@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 23 张真实支付截图的回归测试（对应 docs/payment-recognition-regression.md）。
- * 每次改动 PaymentPageAnalyzer / PaymentScreenOcr / 识别规则后都必须跑本类，保证这 23 张图识别结果不退化。
+ * 24 张真实支付截图的回归测试（对应 docs/payment-recognition-regression.md）。
+ * 每次改动 PaymentPageAnalyzer / PaymentScreenOcr / 识别规则后都必须跑本类，保证这 24 张图识别结果不退化。
  */
 class PaymentScreenshotRegressionTest {
     private val rules = PaymentRules(
@@ -47,7 +47,7 @@ class PaymentScreenshotRegressionTest {
             "完成支付", "支付详情", "查看支付结果", "支付凭证", "收货地址", "收货人", "收货信息", "配送方式", "运费",
             "订单信息", "查看物流", "提醒发货", "确认收货", "联系客服", "商品总价", "商品金额", "订单编号", "当前状态",
             "支付状态", "交易状态", "订单状态", "商品", "收单机构", "商户单号", "交易单号", "支付时间", "付款时间", "付款方式",
-            "支付凭证", "账单详情"
+            "支付凭证", "账单详情", "交易详情", "主页", "小票", "交易服务"
         ),
         merchantBadSubstrings = listOf(
             "¥", "￥", "成功", "失败", "优惠", "支付方式", "付款方式", "订单号", "单号", "交易号", "时间", "二维码",
@@ -452,6 +452,27 @@ class PaymentScreenshotRegressionTest {
         assertNotNull(c)
         assertEquals(158.00, c!!.amount, 0.001)
         assertEquals("担保交易--【国药健康】医用退热凝胶", c.merchant)
+        assertNull(c.discountAmount)
+    }
+    // 图24 微信账单详情：页面顶部有「主页 / 交易详情」页签，不能把「交易详情」当商户或备注
+    @Test
+    fun image24_wechatBillDetail_dongSheng_ignoresTradeDetailTab() {
+        val c = analyze(
+            "com.tencent.mm",
+            listOf(
+                "23:38", "董生", "主页", "交易详情", "-6.00", "董生",
+                "当前状态", "支付成功", "收单机构", "财付通支付科技有限公司",
+                "支付时间", "2026年12月29日 09:18:32", "支付方式", "广州农商银行储蓄卡(5904)",
+                "交易单号", "4500000400202612295791367335", "经营单号", "10370869959017985071050150817500",
+                "小票", "交易服务", "对订单有疑惑", "发起群收款", "本服务由财付通提供"
+            )
+        )
+        assertNotNull(c)
+        assertEquals(6.00, c!!.amount, 0.001)
+        assertEquals("董生", c.merchant)
+        assertEquals("4500000400202612295791367335", c.tradeNo)
+        assertNotNull(c.occurredAtMs)
+        assertNull(c.originalAmount)
         assertNull(c.discountAmount)
     }
 }

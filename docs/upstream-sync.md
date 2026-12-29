@@ -48,7 +48,7 @@
 - `android/app/src/main/kotlin/com/google/android/accessibility/selecttospeak/SelectToSpeakService.kt`：无障碍服务壳（部分机型需要）
 - `android/app/src/main/res/xml/payment_watch_accessibility.xml`
 - `android/app/src/test/kotlin/com/tntlikely/beecount/payment/PaymentPageAnalyzerTest.kt`、`PaymentNotificationParserTest.kt`
-- 根目录 `payment_rules.json`：云端规则（v11，紧凑 JSON，**不要塞注释/说明字段**）
+- 根目录 `payment_rules.json`：云端规则（v13，紧凑 JSON，**不要塞注释/说明字段**）
 
 核心行为约定（改代码时不得破坏）：
 

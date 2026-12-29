@@ -156,4 +156,15 @@ class PaymentPageAnalyzerTest {
         assertNotNull(PaymentPendingCache.get("com.tencent.mm", 10_000L + PaymentPendingCache.TTL_MS))
         assertNull(PaymentPendingCache.get("com.tencent.mm", 10_000L + PaymentPendingCache.TTL_MS + 1))
     }
+    @Test
+    fun wechatBillDetail_tradeDetailTab_isNotMerchant() {
+        val lines = listOf(
+            "董生", "主页", "交易详情", "-6.00", "董生", "当前状态", "支付成功",
+            "支付时间", "2026年12月29日 09:18:32", "交易单号", "4500000400202612295791367335"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(6.00, c!!.amount, 0.001)
+        assertEquals("董生", c.merchant)
+    }
 }

@@ -11,7 +11,8 @@ import java.util.UUID
  *
  * 去重分两层（参考 smart-record / Biller-Android）：
  * - 展示窗口 90s：同一笔付款在 90 秒内反复触发页面事件不会连续弹卡片；
- * - 忽略窗口 10min：用户点了「忽略」之后 10 分钟内同一笔不再打扰。
+ * - 关闭短冷却 4s：用户关闭快记面板只吞掉关闭面板引发的当次页面事件；
+ *   数据库中仍没有这笔记录时，下次重新显示该页面必须再次弹窗。
  * 签名 = 包名 + 金额 + 交易号（有交易号优先，跨时间桶稳定）；没有交易号时拼商户 + 5 分钟时间桶。
  */
 object PaymentWatchStore {
@@ -33,7 +34,8 @@ object PaymentWatchStore {
     private const val CROSS_CHANNEL_WINDOW_MS = 120_000L
     private const val SAME_PAGE_WINDOW_MS = 5 * 60_000L
     private const val ONE_SIDE_TRADE_NO_WINDOW_MS = 20 * 60_000L
-    private const val DISMISS_WINDOW_MS = 10 * 60_000L
+    private const val DISMISS_WINDOW_MS = 4_000L
+    private const val EVENT_RETENTION_WINDOW_MS = 20 * 60_000L
     private const val MAX_EVENTS = 64
     private const val PENDING_TTL_MS = 15 * 60_000L
     private const val MAX_SIGNATURES = 64
@@ -132,7 +134,7 @@ object PaymentWatchStore {
         prune(dismissed, now, DISMISS_WINDOW_MS)
         if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
             writeMap(context, KEY_DISMISSED, dismissed)
-            return "10 分钟内已忽略过同一笔付款"
+            return "刚刚关闭过同一笔付款（短冷却）"
         }
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
@@ -160,11 +162,11 @@ object PaymentWatchStore {
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
         val trimmed = readEvents(context)
-            .filter { now - it.at in 0..DISMISS_WINDOW_MS }
+            .filter { now - it.at in 0..EVENT_RETENTION_WINDOW_MS }
             .takeLast(MAX_EVENTS)
 
         if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
-            return "10 分钟内已忽略过同一笔付款"
+            return "刚刚关闭过同一笔付款（短冷却）"
         }
         if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true ||
             trimmed.any { it.key == signature && now - it.at <= SHOW_WINDOW_MS }
@@ -229,7 +231,7 @@ object PaymentWatchStore {
         writeMap(context, KEY_DISMISSED, dismissed)
 
         val trimmed = readEvents(context)
-            .filter { now - it.at in 0..DISMISS_WINDOW_MS }
+            .filter { now - it.at in 0..EVENT_RETENTION_WINDOW_MS }
             .takeLast(MAX_EVENTS)
         val currentPage = pageHash(candidate)
         val currentMerchant = candidate.merchant?.trim().orEmpty()
@@ -247,9 +249,50 @@ object PaymentWatchStore {
     }
 
     /**
+     * 用户没有保存账单就关闭了面板：撤销这次“已展示”登记。
+     * 数据库中仍没有记录时，下次重新显示该页面必须再次弹窗，
+     * 不能被 90 秒 / 5 分钟 / 20 分钟等展示去重规则继续挡住。
+     */
+    @Synchronized
+    fun clearShown(context: Context, candidate: PaymentCandidate) {
+        val signature = signature(candidate)
+        val recent = readMap(context, KEY_RECENT)
+        recent.remove(signature)
+        writeMap(context, KEY_RECENT, recent)
+
+        val page = pageHash(candidate)
+        val merchant = candidate.merchant?.trim().orEmpty()
+        val tradeNo = candidate.tradeNo?.trim().orEmpty()
+        val events = readEvents(context).filterNot { e ->
+            if (e.key == signature) return@filterNot true
+            if (e.packageName != candidate.packageName) return@filterNot false
+            if (kotlin.math.abs(e.amount - candidate.amount) > 0.005) return@filterNot false
+            val sameTradeNo = tradeNo.isNotEmpty() && e.tradeNo?.trim() == tradeNo
+            val samePage = page.isNotEmpty() && e.pageHash == page
+            val sameMerchant = merchant.isNotEmpty() && e.merchant.isNotEmpty() &&
+                (merchant == e.merchant || merchant.contains(e.merchant) || e.merchant.contains(merchant))
+            sameTradeNo || samePage || sameMerchant
+        }
+        saveEvents(context, events)
+    }
+
+    /** 页面切换（窗口状态变化）后清掉该 App 的关闭短冷却，重新显示同一页时立即允许弹窗。 */
+    @Synchronized
+    fun clearDismissedForPackage(context: Context, packageName: String) {
+        val dismissed = readMap(context, KEY_DISMISSED)
+        if (dismissed.isEmpty()) return
+        val prefix = "$packageName|"
+        val stale = dismissed.keys.filter { it.startsWith(prefix) }
+        if (stale.isNotEmpty()) {
+            stale.forEach { dismissed.remove(it) }
+            writeMap(context, KEY_DISMISSED, dismissed)
+        }
+    }
+
+    /**
      * 去重判定（带候选信息）：返回 null 表示可以弹卡片并顺手登记展示。
      * 规则：
-     * - 10 分钟内忽略过的同一签名不再打扰；
+     * - 关闭面板后 4 秒短冷却（仅吞掉关闭面板引发的当次事件）；
      * - 90 秒内同一签名已弹过不重复弹；
      * - 120 秒内不同通道（通知 ↔ 识屏）识别到同包名同金额，视为同一笔，避免双弹窗；
      * - 无交易号时，同包名 + 同金额 + 同商户 + 同页面指纹在 5 分钟内只弹一次，
