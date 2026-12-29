@@ -2,6 +2,7 @@ import 'package:beecount_business_ui/beecount_business_ui.dart';
 import 'package:beecount_ui/beecount_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import '../../../../data/db.dart' show Category;
 import '../../../../l10n/app_localizations.dart';
 import '../../../transaction/category_detail_page.dart';
@@ -100,7 +101,12 @@ class _AnalyticsRankingState extends ConsumerState<AnalyticsRanking> {
                                   widget.data.start,
                                   widget.data.end
                                       .subtract(const Duration(days: 1)))
-                              : '${widget.month.year}.${widget.month.month.toString().padLeft(2, '0')}')));
+                              : widget.scope == 'day'
+                                  ? DateFormat.yMMMd(
+                                          Localizations.localeOf(context)
+                                              .toString())
+                                      .format(widget.data.start)
+                                  : '${widget.month.year}.${widget.month.month.toString().padLeft(2, '0')}')));
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

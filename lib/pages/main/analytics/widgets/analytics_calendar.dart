@@ -10,12 +10,18 @@ import '../../../calendar/widgets/calendar_month_view.dart';
 import '../../../shared/pickers/wheel_date_picker.dart';
 import '../../../transaction/transaction_editor_page.dart';
 
-/// 洞察页月度日历：展示当前选中月份每天的收入/支出合计。
+/// 洞察页日视图日历：展示当前选中月份每天的收入/支出合计。
 /// 与「日历」页共用 [CalendarMonthView] 和每日统计 Provider，样式保持一致。
 class AnalyticsMonthCalendar extends ConsumerStatefulWidget {
-  const AnalyticsMonthCalendar({super.key, required this.month});
+  const AnalyticsMonthCalendar(
+      {super.key,
+      required this.month,
+      required this.selectedDay,
+      required this.onDaySelected});
 
   final DateTime month;
+  final DateTime selectedDay;
+  final ValueChanged<DateTime> onDaySelected;
 
   @override
   ConsumerState<AnalyticsMonthCalendar> createState() =>
@@ -26,7 +32,6 @@ class _AnalyticsMonthCalendarState
     extends ConsumerState<AnalyticsMonthCalendar> {
   static final DateTime _firstDay = DateTime(2000, 1, 1);
 
-  DateTime? _selectedDay;
   final GlobalKey _transactionsKey = GlobalKey();
 
   DateTime get _lastDay {
@@ -37,35 +42,22 @@ class _AnalyticsMonthCalendarState
 
   DateTime get _monthStart => DateTime(widget.month.year, widget.month.month);
 
-  @override
-  void initState() {
-    super.initState();
+  DateTime _defaultDayFor(DateTime target) {
     final now = DateTime.now();
-    if (now.year == widget.month.year && now.month == widget.month.month) {
-      _selectedDay = now;
+    final today = DateTime(now.year, now.month, now.day);
+    if (target.year == today.year && target.month == today.month) {
+      return today;
     }
+    return DateTime(target.year, target.month, 1);
   }
 
-  @override
-  void didUpdateWidget(covariant AnalyticsMonthCalendar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.month.year != widget.month.year ||
-        oldWidget.month.month != widget.month.month) {
-      final selected = _selectedDay;
-      if (selected != null &&
-          (selected.year != widget.month.year ||
-              selected.month != widget.month.month)) {
-        _selectedDay = null;
-      }
-    }
-  }
-
-  void _setMonth(DateTime target) {
+  void _setMonth(DateTime target, {DateTime? selectDay}) {
     final month = DateTime(target.year, target.month);
     if (month.year == _monthStart.year && month.month == _monthStart.month) {
       return;
     }
-    setState(() => _selectedDay = null);
+    final day = selectDay ?? _defaultDayFor(month);
+    widget.onDaySelected(DateUtils.dateOnly(day));
     ref.read(selectedMonthProvider.notifier).state = month;
   }
 
@@ -82,7 +74,7 @@ class _AnalyticsMonthCalendarState
   }
 
   Future<void> _addTransactionForSelectedDate() async {
-    final base = _selectedDay ?? DateTime.now();
+    final base = widget.selectedDay;
     final initialDate = DateTime(base.year, base.month, base.day, 12);
     await Navigator.push(
       context,
@@ -121,7 +113,7 @@ class _AnalyticsMonthCalendarState
     final params = (ledgerId: ledgerId, month: month);
     final totals = ref.watch(dailyTotalsByMonthProvider(params));
     final incomeIsRed = ref.watch(incomeExpenseColorSchemeProvider);
-    final selectedDay = _selectedDay;
+    final selectedDay = DateUtils.dateOnly(widget.selectedDay);
 
     final calendar = totals.when(
       skipLoadingOnReload: true,
@@ -159,11 +151,11 @@ class _AnalyticsMonthCalendarState
         lastDay: _lastDay,
         selectedDay: selectedDay,
         totals: values,
-        onSelect: (selectedDay, focusedDay) {
-          setState(() => _selectedDay = selectedDay);
+        onSelect: (day, focusedDay) {
+          widget.onDaySelected(DateUtils.dateOnly(day));
           if (focusedDay.year != month.year ||
               focusedDay.month != month.month) {
-            _setMonth(focusedDay);
+            _setMonth(focusedDay, selectDay: day);
           }
           _revealTransactions();
         },
@@ -177,7 +169,7 @@ class _AnalyticsMonthCalendarState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         calendar,
-        if (selectedDay != null) ...[
+        if (DateUtils.isSameMonth(selectedDay, month)) ...[
           const SizedBox(height: 16),
           KeyedSubtree(
             key: _transactionsKey,

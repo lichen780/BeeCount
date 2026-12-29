@@ -68,6 +68,8 @@ class CalendarTransactions extends ConsumerWidget {
                                 ? item.category?.name ?? l.commonUncategorized
                                 : null,
                             amount: item.t.amount,
+                            originalAmount: item.t.originalAmount,
+                            discountAmount: item.t.discountAmount,
                             currencyCode: item.t.currencyCode,
                             nativeAmount: item.t.nativeAmount,
                             isExpense: item.t.type == 'expense',

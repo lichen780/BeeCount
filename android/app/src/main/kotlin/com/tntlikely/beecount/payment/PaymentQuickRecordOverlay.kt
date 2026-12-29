@@ -2,13 +2,16 @@ package com.tntlikely.beecount.payment
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -107,6 +110,7 @@ class PaymentQuickRecordOverlay(
     private var imeOffset = 0
 
     private var amountEdit: EditText? = null
+    private var originalAmountBase: Double? = null
     private var noteEdit: EditText? = null
     private var tabsRow: LinearLayout? = null
     private var categoryContainer: LinearLayout? = null
@@ -360,6 +364,80 @@ class PaymentQuickRecordOverlay(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ),
         )
+
+        // 优惠信息条：原价（划线）/ 优惠 / 实付，随实付金额编辑实时更新
+        val recognizedDiscount = candidate.discountAmount?.takeIf { it > 0 }
+        val recognizedOriginal = candidate.originalAmount
+            ?: recognizedDiscount?.let { round2(candidate.amount + it) }
+        if (recognizedOriginal != null && recognizedOriginal > candidate.amount) {
+            val originalForSummary: Double = recognizedOriginal
+            originalAmountBase = originalForSummary
+            val originalValue = textView(13f, Color.parseColor("#6B7280"), bold = true).apply {
+                paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+            }
+            val discountValue = textView(13f, Color.parseColor("#D92D20"), bold = true)
+            val paidValue = textView(13f, accent, bold = true)
+            val summary = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(12).toFloat()
+                    setColor(Color.parseColor("#F8F9FB"))
+                }
+            }
+            fun metricCell(labelText: String, valueView: TextView): LinearLayout =
+                LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(textView(10f, hintColor).apply { text = labelText })
+                    addView(
+                        valueView,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                        ).apply { topMargin = dp(1) },
+                    )
+                }
+            fun refreshDiscountSummary(actual: Double) {
+                if (actual <= 0) return
+                val diff = round2(maxOf(0.0, originalForSummary - actual))
+                originalValue.text = String.format(Locale.US, "¥%.2f", originalForSummary)
+                discountValue.text = String.format(Locale.US, "¥%.2f", diff)
+                paidValue.text = String.format(Locale.US, "¥%.2f", actual)
+            }
+            summary.addView(
+                metricCell("原价", originalValue),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            summary.addView(
+                metricCell("优惠", discountValue),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            summary.addView(
+                metricCell("实付", paidValue),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            refreshDiscountSummary(candidate.amount)
+            sheet.addView(
+                summary,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(2)
+                    bottomMargin = dp(4)
+                },
+            )
+            amountInput.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val actual = s?.toString()?.trim()?.replace(",", "")?.toDoubleOrNull()
+                    if (actual != null && actual > 0) refreshDiscountSummary(actual)
+                    resetAutoDismiss()
+                }
+            })
+        }
 
         // 支出 / 收入 切换
         val tabs = LinearLayout(context).apply {
@@ -1202,6 +1280,9 @@ class PaymentQuickRecordOverlay(
         val accountId = selectedAccountId
         val note = noteEdit?.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
         val happenedAtSec = happenedAtMs / 1000L
+        val originalBase = originalAmountBase
+        val originalAmount = originalBase?.takeIf { it > amount }?.let(::round2)
+        val discountAmount = originalAmount?.let { round2(it - amount) }?.takeIf { it > 0 }
         val view = rootView
         hideKeyboard(view)
         try {
@@ -1215,12 +1296,15 @@ class PaymentQuickRecordOverlay(
                 accountId = accountId,
                 note = note,
                 happenedAtSec = happenedAtSec,
+                originalAmount = originalAmount,
+                discountAmount = discountAmount,
             )
             PaymentWatchDebug.log(
                 context,
                 "快记",
                 "已直接写入数据库: rowId=$rowId 账本=${ledger.name} 类型=$type " +
-                    "金额=$amount 分类=$categoryName 账户=${accountId ?: "无"}",
+                    "实付=$amount 原价=${originalAmount ?: "-"} 优惠=${discountAmount ?: "-"} " +
+                    "分类=$categoryName 账户=${accountId ?: "无"}",
             )
             val sign = if (type == "income") "+" else "-"
             val summary = String.format(
@@ -1238,6 +1322,8 @@ class PaymentQuickRecordOverlay(
             Toast.makeText(context, "保存失败：${e.message ?: "未知错误"}", Toast.LENGTH_LONG).show()
         }
     }
+
+    private fun round2(value: Double): Double = Math.round(value * 100.0) / 100.0
 
     private fun resetAutoDismiss() {
         handler.removeCallbacks(autoDismiss)

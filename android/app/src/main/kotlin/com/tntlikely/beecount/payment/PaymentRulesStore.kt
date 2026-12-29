@@ -210,6 +210,8 @@ object PaymentRulesStore {
         val other = stringList(obj.optJSONArray("otherAmountLabels"))?.toSet() ?: emptySet()
         val prefixes = stringList(obj.optJSONArray("ocrStatusPrefixes")) ?: emptyList()
         val noise = stringList(obj.optJSONArray("noiseAmountWords")) ?: emptyList()
+        val originalLabels = stringList(obj.optJSONArray("originalAmountLabels")) ?: emptyList()
+        val discountLabels = stringList(obj.optJSONArray("discountAmountLabels")) ?: emptyList()
         val merchantLabels = stringList(obj.optJSONArray("merchantLabels")) ?: emptyList()
         val merchantBlacklist = stringList(obj.optJSONArray("merchantBlacklist"))?.toSet() ?: emptySet()
         val merchantBad = stringList(obj.optJSONArray("merchantBadSubstrings")) ?: emptyList()
@@ -226,6 +228,8 @@ object PaymentRulesStore {
             otherAmountLabels = other,
             ocrStatusPrefixes = prefixes,
             noiseAmountWords = noise.distinctBy { it.lowercase() },
+            originalLabels = originalLabels.distinctBy { it.lowercase() },
+            discountLabels = discountLabels.distinctBy { it.lowercase() },
             merchantLabels = merchantLabels.distinctBy { it.lowercase() },
             merchantBlacklist = merchantBlacklist,
             merchantBadSubstrings = merchantBad.distinctBy { it.lowercase() },

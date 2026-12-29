@@ -8132,6 +8132,15 @@ class AppLocalizationsIt extends AppLocalizations {
   String get txFlagBudgetExcludedTag => 'Fuori budget';
 
   @override
+  String get transactionOriginalPrice => 'Original price';
+
+  @override
+  String get transactionDiscountLabel => 'Discount';
+
+  @override
+  String get transactionActualPaid => 'Paid';
+
+  @override
   String get txCurrencyLabel => 'Valuta';
 
   @override

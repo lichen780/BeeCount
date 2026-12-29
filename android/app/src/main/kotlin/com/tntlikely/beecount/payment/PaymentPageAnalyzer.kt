@@ -9,6 +9,8 @@ data class PaymentCandidate(
     val packageName: String,
     val appLabel: String,
     val amount: Double,
+    val originalAmount: Double? = null,
+    val discountAmount: Double? = null,
     val merchant: String?,
     val tradeNo: String?,
     val matchedMarker: String,
@@ -51,12 +53,21 @@ object PaymentPageAnalyzer {
     private val CURRENCY_AMOUNT = Regex("""[¥￥]\s*$NUM""")
     private val YUAN_AMOUNT = Regex("""$NUM\s*元""")
     private val PLAIN_AMOUNT = Regex("""^-?[0-9]+(?:\.[0-9]{1,2})$""")
+    private val SIGNED_DISCOUNT_AMOUNT =
+        Regex("""(?<![0-9A-Za-z])(?:[-−－]\s*[¥￥]?\s*|[¥￥]\s*[-−－]\s*)$NUM""")
 
     private fun labeledAmountRegex(rules: PaymentRules): Regex? {
         val labels = rules.allAmountLabels
         if (labels.isEmpty()) return null
         val pattern = labels.joinToString("|") { Regex.escape(it) }
         return Regex("""($pattern)\s*[:：]?\s*[¥￥]?\s*$NUM""")
+    }
+
+    private fun labelAmountRegex(labels: List<String>): Regex? {
+        val words = labels.filter { it.isNotBlank() }.sortedByDescending { it.length }
+        if (words.isEmpty()) return null
+        val pattern = words.joinToString("|") { Regex.escape(it) }
+        return Regex("""(?:$pattern)\s*[:：]?\s*(?:[¥￥]\s*[-−－]?\s*|[-−－]\s*[¥￥]?\s*)?$NUM""")
     }
 
     private fun noiseAmountRegex(rules: PaymentRules): Regex? {
@@ -96,6 +107,7 @@ object PaymentPageAnalyzer {
         val value: Double,
         val strongLabel: Boolean,
         val fromLabel: Boolean,
+        val standalone: Boolean = false,
     )
 
     fun analyze(
@@ -126,6 +138,7 @@ object PaymentPageAnalyzer {
         if (markerIndex < 0 || marker == null) return null
 
         val amount = findAmount(lines, markerIndex, rules) ?: return null
+        val discountInfo = findDiscount(lines, amount.value, rules)
         // 组合规则可声明 clearMerchant（例如滴滴页面只有地图/按钮噪声，备注只保留 App 名）。
         val merchant = if (composite?.clearMerchant == true) null else findMerchant(lines, amount.index, markerIndex, rules)
         val tradeNo = tradeNoRegex(rules)?.find(lines.joinToString("\n"))?.groupValues?.getOrNull(1)
@@ -135,6 +148,8 @@ object PaymentPageAnalyzer {
             packageName = packageName,
             appLabel = app.label,
             amount = amount.value,
+            originalAmount = discountInfo?.first,
+            discountAmount = discountInfo?.second,
             merchant = merchant,
             tradeNo = tradeNo,
             matchedMarker = marker,
@@ -195,7 +210,12 @@ object PaymentPageAnalyzer {
         }
         val amount = findAmount(lines, markerIndex, rules)
             ?: return "有成功标记「$marker」但没找到可用金额（可能被优惠/积分等噪声词过滤）"
-        return "可命中：标记「$marker」 金额=${amount.value}"
+        val discount = findDiscount(lines, amount.value, rules)
+        return if (discount != null) {
+            "可命中：标记「$marker」 实付=${amount.value} 原价=${discount.first} 优惠=${discount.second}"
+        } else {
+            "可命中：标记「$marker」 金额=${amount.value}"
+        }
     }
 
     private fun normalize(rawLines: List<String>): List<String> {
@@ -268,8 +288,13 @@ object PaymentPageAnalyzer {
         val labeledAmount = labeledAmountRegex(rules)
         val noiseAmount = noiseAmountRegex(rules)
 
-        lines.forEachIndexed { i, line ->
+        lines.forEachIndexed { i, rawLine ->
+            val line = rawLine.trim()
             if (line.length > 40) return@forEachIndexed
+            // 优惠券/立减行常被 OCR 拆成单独的 "-¥0.63"，不能当付款金额。
+            if (line.startsWith("-") || line.startsWith("−") || line.startsWith("－")) {
+                return@forEachIndexed
+            }
             val noiseMatch = noiseAmount?.find(line)
             if (noiseMatch != null) {
                 // OCR 常把实付和优惠合在同一行，例如「¥10.10 优惠-¥0.10 费用明细 >」。
@@ -300,17 +325,27 @@ object PaymentPageAnalyzer {
             }
 
             val cleaned = line.replace(" ", "").replace(",", "")
-            val numeric: String? = when {
-                CURRENCY_AMOUNT.containsMatchIn(line) ->
-                    CURRENCY_AMOUNT.find(line)?.groupValues?.getOrNull(1)
-                YUAN_AMOUNT.containsMatchIn(line) ->
-                    YUAN_AMOUNT.find(line)?.groupValues?.getOrNull(1)
-                PLAIN_AMOUNT.matches(cleaned) -> cleaned.removePrefix("-")
-                else -> null
-            }
+            val currencyWhole = CURRENCY_AMOUNT.matchEntire(line)?.groupValues?.getOrNull(1)
+            val yuanWhole = YUAN_AMOUNT.matchEntire(line)?.groupValues?.getOrNull(1)
+            val plainWhole = if (PLAIN_AMOUNT.matches(cleaned)) cleaned.removePrefix("-") else null
+            val numeric: String? = currencyWhole ?: yuanWhole ?: plainWhole
+                ?: when {
+                    CURRENCY_AMOUNT.containsMatchIn(line) ->
+                        CURRENCY_AMOUNT.find(line)?.groupValues?.getOrNull(1)
+                    YUAN_AMOUNT.containsMatchIn(line) ->
+                        YUAN_AMOUNT.find(line)?.groupValues?.getOrNull(1)
+                    else -> null
+                }
             val v = numeric?.let(::parseAmount) ?: return@forEachIndexed
+            val standalone = currencyWhole != null || yuanWhole != null || plainWhole != null
             loose.add(
-                AmountHit(index = i, value = v, strongLabel = i == markerIndex, fromLabel = false)
+                AmountHit(
+                    index = i,
+                    value = v,
+                    strongLabel = i == markerIndex,
+                    fromLabel = false,
+                    standalone = standalone,
+                )
             )
         }
 
@@ -322,13 +357,84 @@ object PaymentPageAnalyzer {
             )
         }
         if (loose.isEmpty()) return null
-        // 没有标签：取离成功标记最近的独立金额；同距离时优先标记下方的那个
+        // 没有标签：优先整行就是金额的节点（如大字号「¥2.27」），再取离成功标记最近的；
+        // 商户名 + 原价（如「零食有鸣（xx店） ¥2.90」）属于次要候选，避免把原价当实付款。
         return loose.minWithOrNull(
-            compareBy<AmountHit> { distance(it.index, markerIndex) }
+            compareBy<AmountHit> { if (it.standalone) 0 else 1 }
+                .thenBy { distance(it.index, markerIndex) }
                 .thenBy { if (it.index >= markerIndex) 0 else 1 }
                 .thenBy { it.index }
         )
     }
+
+    /**
+     * 从页面文字提取原价与优惠：
+     * - 原价：「原价 ¥2.90」、商户名后的「¥2.90」或任意大于实付的货币金额；
+     * - 优惠：「-¥0.63」「优惠 -0.63」「立减券 ¥0.63」等；
+     * - 两者只有其一也能反推另一个（原价 = 实付 + 优惠 / 优惠 = 原价 - 实付）。
+     * 返回 Pair(原价, 优惠)；没有优惠信息时返回 null。
+     */
+    private fun findDiscount(lines: List<String>, paid: Double, rules: PaymentRules): Pair<Double, Double>? {
+        val originalRegex = labelAmountRegex(rules.originalLabels)
+        val discountRegex = labelAmountRegex(
+            rules.discountLabels.ifEmpty { rules.noiseAmountWords }
+        )
+        var labeledOriginal: Double? = null
+        var largerAmount: Double? = null
+        val discountCandidates = ArrayList<Double>()
+
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (line.length > 48) continue
+
+            if (originalRegex != null) {
+                originalRegex.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
+                    if (v > paid && v <= paid * 20) {
+                        if (labeledOriginal == null || v < labeledOriginal!!) labeledOriginal = v
+                    }
+                }
+            }
+
+            if (discountRegex != null) {
+                discountRegex.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
+                    if (v > 0 && v < paid) discountCandidates.add(v)
+                }
+            }
+
+            SIGNED_DISCOUNT_AMOUNT.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
+                if (v > 0 && v < paid) discountCandidates.add(v)
+            }
+
+            val currency = CURRENCY_AMOUNT.find(line)?.groupValues?.getOrNull(1)
+                ?: YUAN_AMOUNT.find(line)?.groupValues?.getOrNull(1)
+            val v = currency?.let(::parseAmount)
+            if (v != null && v > paid && v <= paid * 20) {
+                if (largerAmount == null || v < largerAmount!!) largerAmount = v
+            }
+        }
+
+        val original = labeledOriginal ?: largerAmount
+        // 页面里常有「下一单立减2元」等广告：已知原价时取最接近「原价-实付」的候选；
+        // 未知原价时取最小候选，避免把广告里的大额满减当成这笔优惠。
+        val discount = when {
+            discountCandidates.isEmpty() -> null
+            original != null && original > paid ->
+                discountCandidates.minByOrNull { kotlin.math.abs(it - (original - paid)) }
+            else -> discountCandidates.minOrNull()
+        }
+        if (discount != null && discount > 0 && discount < paid) {
+            val orig = if (original != null && original > paid) original else round2(paid + discount)
+            val diff = round2(orig - paid)
+            if (diff > 0) return orig to diff
+        }
+        if (original != null && original > paid) {
+            val diff = round2(original - paid)
+            if (diff > 0) return original to diff
+        }
+        return null
+    }
+
+    private fun round2(value: Double): Double = Math.round(value * 100.0) / 100.0
 
     private fun distance(index: Int, markerIndex: Int): Int =
         if (index >= markerIndex) (index - markerIndex) * 2 else (markerIndex - index) * 2 + 1

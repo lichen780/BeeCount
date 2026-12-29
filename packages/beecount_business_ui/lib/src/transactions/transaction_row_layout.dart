@@ -11,6 +11,7 @@ class TransactionRowMetrics {
     this.ledger = 0,
     this.converted = 0,
     this.timestamp = 0,
+    this.discount = 0,
     this.readOnly = 0,
     this.statuses = const [],
     this.tags = const [0, 0, 0],
@@ -18,7 +19,7 @@ class TransactionRowMetrics {
     required this.moreLabelWidth,
   });
   final double amount, minimumTitle;
-  final double account, attachment, ledger, converted, timestamp, readOnly;
+  final double account, attachment, ledger, converted, timestamp, discount, readOnly;
   final List<double> statuses;
 
   /// Width for zero, one and two visible labels, including the +N remainder.
@@ -58,6 +59,7 @@ TransactionRowPlan planTransactionRow(double width, TransactionRowMetrics m,
     'ledger': math.min(105, m.ledger),
     'converted': m.converted,
     'time': m.timestamp,
+    'discount': m.discount,
     'readonly': m.readOnly,
     for (var i = 0; i < m.statuses.length; i++) 'status-$i': m.statuses[i],
   };
@@ -70,6 +72,7 @@ TransactionRowPlan planTransactionRow(double width, TransactionRowMetrics m,
   final status = [for (var i = 0; i < m.statuses.length; i++) 'status-$i'];
   final hard = [
     if (m.ledger > 0) 'ledger',
+    if (m.discount > 0) 'discount',
     ...status,
     if (m.timestamp > 0) 'time'
   ];
@@ -140,6 +143,7 @@ TransactionRowPlan planTransactionRow(double width, TransactionRowMetrics m,
       if (m.account > 0) 'account',
       if (m.attachment > 0) 'attachment',
       if (m.ledger > 0) 'ledger',
+      if (m.discount > 0) 'discount',
       ...status,
       if (m.readOnly > 0) 'readonly',
       if (hasTags) 'tags',

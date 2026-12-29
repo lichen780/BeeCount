@@ -197,6 +197,18 @@ class _TransactionDetailControlsState
             : '+';
     final amount =
         '$sign${formatMoneyCompact(signedValue.abs(), trimZeros: false)}';
+    final originalAmount = !isTransfer &&
+            tx.originalAmount != null &&
+            tx.originalAmount! > tx.amount + 0.004
+        ? tx.originalAmount
+        : null;
+    final discountAmount = !isTransfer
+        ? (originalAmount != null
+            ? originalAmount - tx.amount
+            : (tx.discountAmount != null && tx.discountAmount! > 0.004
+                ? tx.discountAmount
+                : null))
+        : null;
     final scopeAll =
         widget.allLedgers || ref.watch(currentLedgerIdProvider) != tx.ledgerId;
     VoidCallback? categoryAction =
@@ -235,6 +247,16 @@ class _TransactionDetailControlsState
         accountItem(l.transferFromAccount, data.row.account),
         accountItem(l.transferToAccount, data.row.toAccount)
       ],
+      if (originalAmount != null)
+        BeeDetailItem(
+            label: l.transactionOriginalPrice,
+            value: value(
+                '${data.currency} ${formatMoneyCompact(originalAmount, trimZeros: false)}')),
+      if (discountAmount != null && discountAmount > 0.004)
+        BeeDetailItem(
+            label: l.transactionDiscountLabel,
+            value: value(
+                '− ${data.currency} ${formatMoneyCompact(discountAmount, trimZeros: false)}')),
       BeeDetailItem(
           label: l.transactionReceiptLedger, value: value(data.ledger.name)),
       BeeDetailItem(

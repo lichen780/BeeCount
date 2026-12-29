@@ -82,6 +82,8 @@ class TransactionTileBinding extends ConsumerWidget {
                     .join(' → ')
                 : row.account?.name,
         amount: t.amount,
+        originalAmount: t.originalAmount,
+        discountAmount: t.discountAmount,
         currencyCode: t.currencyCode,
         nativeAmount: t.nativeAmount,
         isExpense: t.type == 'expense',

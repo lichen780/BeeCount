@@ -443,6 +443,8 @@ object PaymentQuickRecordStore {
         accountId: Long?,
         note: String?,
         happenedAtSec: Long,
+        originalAmount: Double? = null,
+        discountAmount: Double? = null,
     ): Long {
         val file = dbFile(context)
         if (!file.isFile) throw IllegalStateException("找不到 BeeCount 数据库，请先打开一次蜜蜂记账")
@@ -463,6 +465,8 @@ object PaymentQuickRecordStore {
                 put("account_id", accountId)
                 put("happened_at", happenedAtSec)
                 put("note", note?.trim()?.takeIf { it.isNotEmpty() })
+                if (originalAmount != null) put("original_amount", originalAmount)
+                if (discountAmount != null) put("discount_amount", discountAmount)
                 put("sync_id", UUID.randomUUID().toString())
                 put("exclude_from_stats", 0)
                 put("exclude_from_budget", 0)

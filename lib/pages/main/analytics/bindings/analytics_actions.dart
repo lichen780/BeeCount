@@ -1,12 +1,15 @@
 part of '../../analytics_page.dart';
 
 mixin _AnalyticsActions on ConsumerState<AnalyticsPage> {
-  String _scope = 'month', _type = 'expense';
+  String _scope = 'day', _type = 'expense';
   CustomDateRange? _customRange;
+  DateTime _selectedDay = DateUtils.dateOnly(DateTime.now());
   Object? _queryKey;
   Future<Map<String, AnalyticsResult>>? _query;
 
   void _selectType(String value) => setState(() => _type = value);
+
+  DateTime get _today => DateUtils.dateOnly(DateTime.now());
 
   DateTime get _latestPeriod =>
       labelForDate(DateTime.now(), ref.read(currentMonthStartDayProvider));
@@ -14,6 +17,7 @@ mixin _AnalyticsActions on ConsumerState<AnalyticsPage> {
   bool get _canGoNext {
     if (_scope == 'all' || _scope == 'custom') return false;
     final selected = ref.read(selectedMonthProvider), latest = _latestPeriod;
+    if (_scope == 'day') return _selectedDay.isBefore(_today);
     return _scope == 'month'
         ? DateTime(selected.year, selected.month).isBefore(latest)
         : _scope == 'year' && selected.year < latest.year;
@@ -35,6 +39,16 @@ mixin _AnalyticsActions on ConsumerState<AnalyticsPage> {
       await _showCustomRangePicker();
       return;
     }
+    if (_scope == 'day') {
+      final picked = await showWheelDatePicker(context,
+          initial: _selectedDay,
+          mode: WheelDatePickerMode.ymd,
+          maxDate: _today);
+      if (picked != null && mounted) {
+        setState(() => _selectedDay = DateUtils.dateOnly(picked));
+      }
+      return;
+    }
     final selected = ref.read(selectedMonthProvider), latest = _latestPeriod;
     final result = await showWheelDatePicker(context,
         initial: selected,
@@ -48,6 +62,11 @@ mixin _AnalyticsActions on ConsumerState<AnalyticsPage> {
 
   void _movePeriod(int delta) {
     if (_scope == 'all' || _scope == 'custom' || (delta > 0 && !_canGoNext)) {
+      return;
+    }
+    if (_scope == 'day') {
+      final next = _selectedDay.add(Duration(days: delta));
+      setState(() => _selectedDay = DateUtils.dateOnly(next));
       return;
     }
     final selected = ref.read(selectedMonthProvider);
@@ -93,17 +112,21 @@ mixin _AnalyticsActions on ConsumerState<AnalyticsPage> {
     try {
       final range = _scope == 'custom'
           ? (_customRange ?? defaultCustomRange())
-          : null;
+          : _scope == 'day'
+              ? (start: _selectedDay, end: _selectedDay)
+              : null;
       await SharePosterService.showDynamicPosterPreview(context, ref,
           type: _scope == 'month'
               ? 'month'
               : _scope == 'year'
                   ? 'year'
-                  : _scope == 'custom'
+                  : _scope == 'custom' || _scope == 'day'
                       ? 'custom'
                       : 'ledger',
           ledgerId: id,
-          year: (_scope == 'all' || _scope == 'custom') ? null : month.year,
+          year: (_scope == 'all' || _scope == 'custom' || _scope == 'day')
+              ? null
+              : month.year,
           month: _scope == 'month' ? month.month : null,
           customStart: range?.start,
           customEnd: range?.end);

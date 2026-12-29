@@ -15276,6 +15276,24 @@ abstract class AppLocalizations {
   /// **'No budget'**
   String get txFlagBudgetExcludedTag;
 
+  /// No description provided for @transactionOriginalPrice.
+  ///
+  /// In en, this message translates to:
+  /// **'Original price'**
+  String get transactionOriginalPrice;
+
+  /// No description provided for @transactionDiscountLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Discount'**
+  String get transactionDiscountLabel;
+
+  /// No description provided for @transactionActualPaid.
+  ///
+  /// In en, this message translates to:
+  /// **'Paid'**
+  String get transactionActualPaid;
+
   /// No description provided for @txCurrencyLabel.
   ///
   /// In en, this message translates to:

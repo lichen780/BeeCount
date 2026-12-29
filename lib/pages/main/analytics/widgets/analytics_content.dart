@@ -25,7 +25,9 @@ class AnalyticsContent extends ConsumerWidget {
       required this.onRecalculate,
       this.onPeriod,
       this.onPrevious,
-      this.onNext});
+      this.onNext,
+      this.selectedDay,
+      this.onDaySelected});
   final AnalyticsResult data;
   final String scope, type;
   final DateTime month;
@@ -33,6 +35,8 @@ class AnalyticsContent extends ConsumerWidget {
   final ValueChanged<int> onRecalculate;
   final VoidCallback onAnnual, onShare;
   final VoidCallback? onPeriod, onPrevious, onNext;
+  final DateTime? selectedDay;
+  final ValueChanged<DateTime>? onDaySelected;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -52,7 +56,9 @@ class AnalyticsContent extends ConsumerWidget {
             ? l.homeYear(month.year)
             : scope == 'custom'
                 ? formatCustomRangeLabel(data.start, customEndInclusive)
-                : DateFormat.yMMM(l.localeName).format(month);
+                : scope == 'day'
+                    ? DateFormat.yMMMd(l.localeName).format(data.start)
+                    : DateFormat.yMMM(l.localeName).format(month);
     final label = type == 'expense'
         ? l.homeExpense
         : type == 'income'
@@ -110,7 +116,7 @@ class AnalyticsContent extends ConsumerWidget {
                       Text(
                           scope == 'custom'
                               ? l.v4InsightsAverageCustomDays
-                              : scope == 'month'
+                              : scope == 'month' || scope == 'day'
                                   ? l.v4InsightsAverageDays
                                   : scope == 'year'
                                       ? l.v4InsightsAverageMonths
@@ -158,6 +164,11 @@ class AnalyticsContent extends ConsumerWidget {
                       textStyle: const TextStyle(fontSize: 11)),
                   child: Text(l.v4AnalyticsRecalculate))
             ])),
+      if (scope == 'day' && selectedDay != null && onDaySelected != null)
+        AnalyticsMonthCalendar(
+            month: DateTime(selectedDay!.year, selectedDay!.month),
+            selectedDay: selectedDay!,
+            onDaySelected: onDaySelected!),
       BeeAnalyticsSummary(
           period: period,
           viewLabel: label,
@@ -188,7 +199,6 @@ class AnalyticsContent extends ConsumerWidget {
       if (foreign > 0)
         Text(l.statsConvertedFootnote(base),
             style: TextStyle(fontSize: 10, color: theme.hintColor)),
-      if (scope == 'month') AnalyticsMonthCalendar(month: month),
       if (data.empty)
         BeeSurface(
             child: BeeEmptyState(
@@ -206,7 +216,8 @@ class AnalyticsContent extends ConsumerWidget {
                             ? 'balance'
                             : 'expense'))))
       else ...[
-        AnalyticsTrend(
+        if (scope != 'day')
+          AnalyticsTrend(
             key: ValueKey((scope, month, type, data)),
             data: data,
             scope: scope,

@@ -25,6 +25,10 @@ class TransactionListItem extends ConsumerWidget {
   final String? baseCurrencyCode;
   final bool alwaysShowCurrency;
 
+  /// 优惠信息：原价与优惠金额（仅展示，不参与统计）。
+  final double? originalAmount;
+  final double? discountAmount;
+
   /// v30 多币种:折账本本位币快照。外币交易在金额右下角显示 ≈ 折算小字(反馈13)。
   final double? nativeAmount;
   final double? horizontalInset;
@@ -68,6 +72,8 @@ class TransactionListItem extends ConsumerWidget {
     this.currencyCode,
     this.baseCurrencyCode,
     this.alwaysShowCurrency = false,
+    this.originalAmount,
+    this.discountAmount,
     this.nativeAmount,
     this.horizontalInset,
     required this.isExpense,
@@ -124,9 +130,35 @@ class TransactionListItem extends ConsumerWidget {
     final sign = value < 0
         ? '−'
         : (value == 0 || (isTransfer && transferDirection != 1) ? '' : '+');
-    final money = '$sign'
-        '${foreign || alwaysShowCurrency ? getDistinctCurrencySymbol(currencyCode?.isNotEmpty == true ? currencyCode! : base) : ''}'
+    final moneySymbol = foreign || alwaysShowCurrency
+        ? getDistinctCurrencySymbol(
+            currencyCode?.isNotEmpty == true ? currencyCode! : base)
+        : '';
+    final money = '$sign$moneySymbol'
         '${formatMoneyCompact(value.abs(), trimZeros: false)}';
+    final original = isExpense &&
+            !isTransfer &&
+            originalAmount != null &&
+            originalAmount! > amount + 0.004
+        ? originalAmount
+        : null;
+    // 有原价时优惠金额按「原价 - 实付」实时计算，用户改金额后不会残留旧优惠。
+    final discount = isExpense && !isTransfer
+        ? (original != null
+            ? original - amount
+            : (discountAmount != null && discountAmount! > 0.004
+                ? discountAmount
+                : null))
+        : null;
+    final symbol =
+        getDistinctCurrencySymbol(currencyCode?.isNotEmpty == true ? currencyCode! : base);
+    final originalText = original == null
+        ? null
+        : '$symbol${formatMoneyCompact(original, trimZeros: false)}';
+    final discountText = discount == null || discount <= 0.004
+        ? null
+        : '${l10n.transactionDiscountLabel} '
+            '$symbol${formatMoneyCompact(discount, trimZeros: false)}';
     final hasConversion =
         foreign && nativeAmount != null && nativeAmount != amount;
     final row = BeeTransactionRow(
@@ -141,6 +173,8 @@ class TransactionListItem extends ConsumerWidget {
       converted: hasConversion
           ? '≈ ${getDistinctCurrencySymbol(base)}${formatMoneyCompact(nativeAmount!, trimZeros: false)}'
           : null,
+      originalAmount: originalText,
+      discountLabel: discountText,
       icon: Container(
           width: 34,
           height: 34,

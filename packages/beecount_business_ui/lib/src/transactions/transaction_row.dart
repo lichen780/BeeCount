@@ -34,6 +34,8 @@ class BeeTransactionRow extends StatelessWidget {
       this.onMoreTagsTap,
       this.onAttachmentTap,
       this.converted,
+      this.originalAmount,
+      this.discountLabel,
       this.tags = const [],
       this.onMenu,
       this.onDeleteRequested,
@@ -51,6 +53,8 @@ class BeeTransactionRow extends StatelessWidget {
   final String title, amount;
   final String? subtitle,
       converted,
+      originalAmount,
+      discountLabel,
       deleteLabel,
       note,
       detailsNote,
@@ -99,8 +103,19 @@ class BeeTransactionRow extends StatelessWidget {
     showBeeSheet<void>(context,
         title: labels.fieldsTitle,
         child: BeeTransactionFields(fields: [
+          if (originalAmount != null)
+            BeeTransactionField(
+                label: labels.originalPrice,
+                value: hidden ? '••••' : originalAmount!),
+          if (discountLabel != null)
+            BeeTransactionField(
+                label: labels.discount,
+                value: hidden ? '••••' : discountLabel!),
           BeeTransactionField(
-              label: labels.amount, value: hidden ? '••••' : amount),
+              label: originalAmount != null || discountLabel != null
+                  ? labels.paid
+                  : labels.amount,
+              value: hidden ? '••••' : amount),
           if (converted != null)
             BeeTransactionField(
                 label: labels.converted, value: hidden ? '••••' : converted!),
@@ -203,6 +218,19 @@ class BeeTransactionRow extends StatelessWidget {
             letterSpacing: -.25,
             fontFeatures: const [FontFeature.tabularFigures()]);
     final moneySpan = _amountSpan(moneyStyle);
+    final originalStyle = moneyStyle.copyWith(
+        fontSize: 11.5,
+        color: theme.hintColor,
+        fontWeight: FontWeight.w500,
+        decoration: TextDecoration.lineThrough,
+        decorationColor: theme.hintColor);
+    final displayMoneySpan = hidden || originalAmount == null
+        ? moneySpan
+        : TextSpan(children: [
+            TextSpan(text: originalAmount, style: originalStyle),
+            const TextSpan(text: '  '),
+            moneySpan,
+          ]);
     InlineSpan titleSpan(bool wide) => TextSpan(
             text: title,
             style: wide ? primaryStyle.copyWith(fontSize: 13) : primaryStyle,
@@ -239,7 +267,7 @@ class BeeTransactionRow extends StatelessWidget {
     }
 
     final metrics = TransactionRowMetrics(
-      amount: spanWidth(moneySpan),
+      amount: spanWidth(displayMoneySpan),
       minimumTitle: scaler.scale(45),
       account: account == null ? 0 : measure(account, secondaryStyle) + 15,
       attachment: !_hasAttachment
@@ -255,6 +283,7 @@ class BeeTransactionRow extends StatelessWidget {
           ? 0
           : measure(hidden ? '••••' : converted!, secondaryStyle),
       timestamp: time == null ? 0 : measure(time, timestampStyle),
+      discount: discountLabel == null ? 0 : measure(discountLabel!, smallStyle) + 10,
       readOnly: readOnly && !statusLabels.contains(labels.readOnly)
           ? measure(labels.readOnly, smallStyle)
           : 0,
@@ -331,7 +360,7 @@ class BeeTransactionRow extends StatelessWidget {
               style: plan.wide
                   ? primaryStyle.copyWith(fontSize: 13)
                   : primaryStyle),
-          'amount' => Text.rich(moneySpan,
+          'amount' => Text.rich(displayMoneySpan,
               key: const ValueKey('transaction-amount'),
               maxLines: 1,
               softWrap: false,
@@ -392,6 +421,18 @@ class BeeTransactionRow extends StatelessWidget {
               maxLines: 1,
               softWrap: false,
               style: smallStyle),
+          'discount' => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                  color: const Color(0xFFD92D20).withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(5)),
+              child: Text(hidden ? '••••' : discountLabel!,
+                  key: const ValueKey('transaction-discount'),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: smallStyle.copyWith(
+                      color: const Color(0xFFD92D20),
+                      fontWeight: FontWeight.w500))),
           'tags' => tagStrip(),
           'more' => tap(
               Text(labels.more(plan.folded.length),

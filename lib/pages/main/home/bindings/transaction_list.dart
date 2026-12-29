@@ -690,6 +690,8 @@ class TransactionListState extends ConsumerState<TransactionList> {
                             : subtitle,
                         categoryName: isTransfer ? null : categoryName,
                         amount: it.t.amount,
+                        originalAmount: it.t.originalAmount,
+                        discountAmount: it.t.discountAmount,
                         currencyCode: it.t.currencyCode,
                         nativeAmount: it.t.nativeAmount,
                         isExpense: isExpense,

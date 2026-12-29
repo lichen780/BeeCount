@@ -21,6 +21,17 @@ class AnalyticsPage extends ConsumerStatefulWidget {
   ConsumerState<AnalyticsPage> createState() => _AnalyticsPageState();
 }
 
+String _dayScopeLabel(BuildContext context) {
+  final code = Localizations.localeOf(context).languageCode;
+  return switch (code) {
+    'zh' => '日',
+    'it' => 'Giorno',
+    'ko' => '일',
+    'ru' => 'День',
+    _ => 'Day',
+  };
+}
+
 class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
     with _AnalyticsActions {
   final _results = <Object, Map<String, AnalyticsResult>>{};
@@ -35,11 +46,13 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
         sd = ref.watch(currentMonthStartDayProvider),
         tick = ref.watch(statsRefreshProvider);
     final activeCustomRange = _scope == 'custom' ? _customRange : null;
+    final activeDay = _scope == 'day' ? _selectedDay : null;
     final periodKey = (
       repo,
       id,
       month,
       _scope,
+      activeDay,
       activeCustomRange,
       sd,
       DateUtils.dateOnly(DateTime.now())
@@ -52,7 +65,8 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
               scope: _scope,
               selMonth: month,
               startDay: sd,
-              customRange: activeCustomRange)
+              customRange: activeCustomRange,
+              selectedDay: activeDay)
           .then((result) {
         if (mounted && _queryKey == key) {
           _results.remove(periodKey);
@@ -62,6 +76,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
         return result;
       });
     }
+    final contentMonth = _scope == 'day' ? _selectedDay : month;
     return V4PageScaffold(
         body: Column(children: [
       BeePageHeader(
@@ -77,7 +92,8 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
                 onPressed: () async {
                   final type = _type,
                       scope = _scope,
-                      customRange = _customRange;
+                      customRange = _customRange,
+                      day = _scope == 'day' ? _selectedDay : null;
                   final views = await _query!
                       .onError((_, __) => <String, AnalyticsResult>{});
                   if (!context.mounted ||
@@ -85,6 +101,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
                       type != _type ||
                       scope != _scope ||
                       customRange != _customRange ||
+                      day != (_scope == 'day' ? _selectedDay : null) ||
                       month != ref.read(selectedMonthProvider)) {
                     return;
                   }
@@ -118,6 +135,7 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
                     fontSize: compact ? 12 : 13,
                     value: _scope,
                     items: [
+                      BeeSegment('day', _dayScopeLabel(context)),
                       BeeSegment('month', l.analyticsMonth),
                       BeeSegment('year', l.analyticsYear),
                       BeeSegment('all', l.analyticsAll)
@@ -147,18 +165,21 @@ class _AnalyticsPageState extends ConsumerState<AnalyticsPage>
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final isPaged = _scope == 'month' || _scope == 'year';
+                final isPaged = _scope == 'day' || _scope == 'month' || _scope == 'year';
                 return AnalyticsContent(
                     data: snapshot.requireData[_type]!,
                     scope: _scope,
                     type: _type,
-                    month: month,
+                    month: contentMonth,
+                    selectedDay: _scope == 'day' ? _selectedDay : null,
+                    onDaySelected: (day) =>
+                        setState(() => _selectedDay = DateUtils.dateOnly(day)),
                     onTypeChanged: _selectType,
                     onAnnual: () => Navigator.push(
                         context,
                         MaterialPageRoute<void>(
-                            builder: (_) =>
-                                AnnualReportPage(initialYear: month.year))),
+                            builder: (_) => AnnualReportPage(
+                                initialYear: contentMonth.year))),
                     onShare: _share,
                     onPeriod: _scope == 'all' ? null : _showPeriodPicker,
                     onRecalculate: _runRecalcForeignTx,

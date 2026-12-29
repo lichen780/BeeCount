@@ -74,6 +74,7 @@ Future<Map<String, AnalyticsResult>> loadAnalyticsViews(BaseRepository repo,
     required DateTime selMonth,
     required int startDay,
     CustomDateRange? customRange,
+    DateTime? selectedDay,
     DateTime? clock}) async {
   const types = ['expense', 'income', 'balance'];
   final results = await Future.wait(types.map((type) => loadAnalyticsData(repo,
@@ -83,6 +84,7 @@ Future<Map<String, AnalyticsResult>> loadAnalyticsViews(BaseRepository repo,
       selMonth: selMonth,
       startDay: startDay,
       customRange: customRange,
+      selectedDay: selectedDay,
       clock: clock)));
   return Map.unmodifiable({
     for (var i = 0; i < types.length; i++) types[i]: results[i],
@@ -96,6 +98,7 @@ Future<AnalyticsResult> loadAnalyticsData(BaseRepository repo,
     required DateTime selMonth,
     required int startDay,
     CustomDateRange? customRange,
+    DateTime? selectedDay,
     DateTime? clock}) async {
   // 时间范围
   late DateTime start;
@@ -106,7 +109,12 @@ Future<AnalyticsResult> loadAnalyticsData(BaseRepository repo,
   var elapsedDays = 0;
 
   final sd = startDay;
-  if (scope == 'month') {
+  if (scope == 'day') {
+    final day = selectedDay ?? now;
+    start = DateTime(day.year, day.month, day.day);
+    end = start.add(const Duration(days: 1));
+    elapsedDays = 1;
+  } else if (scope == 'month') {
     final range = periodForLabel(selMonth.year, selMonth.month, sd);
     start = range.start;
     // 「当前周期」判定用周期标签，不能用自然月相等(6月5日属5月周期)
@@ -136,7 +144,7 @@ Future<AnalyticsResult> loadAnalyticsData(BaseRepository repo,
   }
 
   Future<dynamic> seriesFor(String flow) {
-    if (scope == 'month') {
+    if (scope == 'day' || scope == 'month') {
       return repo.totalsByDay(
           ledgerId: ledgerId, type: flow, start: start, end: end);
     }

@@ -8462,6 +8462,15 @@ class AppLocalizationsRu extends AppLocalizations {
   String get txFlagBudgetExcludedTag => 'Вне бюджета';
 
   @override
+  String get transactionOriginalPrice => 'Original price';
+
+  @override
+  String get transactionDiscountLabel => 'Discount';
+
+  @override
+  String get transactionActualPaid => 'Paid';
+
+  @override
   String get txCurrencyLabel => 'Валюта';
 
   @override

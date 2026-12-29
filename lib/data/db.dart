@@ -159,6 +159,10 @@ class Transactions extends Table {
   /// 单币种/未折算 == amount(隐含汇率 1.0)。账本维度统计读本列(?? amount),
   /// 账户维度(余额等)仍读 amount。
   RealColumn get nativeAmount => real().nullable()();
+
+  /// v41:优惠原价与优惠金额（仅用于展示，统计仍以实付 amount 为准）。
+  RealColumn get originalAmount => real().nullable()();
+  RealColumn get discountAmount => real().nullable()();
 }
 
 class RecurringTransactions extends Table {
@@ -633,7 +637,7 @@ class BeeDatabase extends _$BeeDatabase {
   BeeDatabase.forTesting(QueryExecutor executor) : super(executor);
 
   @override
-  int get schemaVersion => 40;
+  int get schemaVersion => 41;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -1446,6 +1450,19 @@ class BeeDatabase extends _$BeeDatabase {
             );
             await _reconcileLegacyValuationAccountsOnV40Upgrade();
             logger.info('DBMigration', 'v40 迁移完成');
+          }
+          if (from < 41) {
+            await _addColumnIfMissing(
+              'transactions',
+              'original_amount',
+              'ALTER TABLE transactions ADD COLUMN original_amount REAL;',
+            );
+            await _addColumnIfMissing(
+              'transactions',
+              'discount_amount',
+              'ALTER TABLE transactions ADD COLUMN discount_amount REAL;',
+            );
+            logger.info('DBMigration', 'v41 迁移完成');
           }
         },
         onCreate: (m) async {

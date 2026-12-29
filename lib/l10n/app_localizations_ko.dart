@@ -8132,6 +8132,15 @@ class AppLocalizationsKo extends AppLocalizations {
   String get txFlagBudgetExcludedTag => '예산 제외';
 
   @override
+  String get transactionOriginalPrice => 'Original price';
+
+  @override
+  String get transactionDiscountLabel => 'Discount';
+
+  @override
+  String get transactionActualPaid => 'Paid';
+
+  @override
   String get txCurrencyLabel => 'Currency';
 
   @override
