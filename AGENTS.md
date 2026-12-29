@@ -32,3 +32,9 @@ BeeCount 是本地优先（Local-First）应用，UI 始终以本地 SQLite 与�
 
 处理 BeeCount 项目开发任务时，先读取 [开发流程](.agents/skills/beecount-delivery/SKILL.md) 并按任务授权分流。用户指定单独阶段时从对应 Skill 开始，实质 UI 改动先出 HTML。
 社区维护任务按对象选用 [社区 Issue 分流](.agents/skills/beecount-issue-triage/SKILL.md) 或 [外部 PR 审查与收口](.agents/skills/beecount-external-pr/SKILL.md)。
+
+## 定制改动与上游同步（基于 BeeCount 4.3.1 的 Fork）
+
+本仓库基于 [TNT-Likely/BeeCount](https://github.com/TNT-Likely/BeeCount) 4.3.1 定制开发，主要增加了 Android 自动记账（无障碍 + 本地 OCR + 通知监听，不读取短信）、账单优惠金额字段（`original_amount` / `discount_amount`）、洞察页「日」标签月历（含农历与账单左滑删除）、全局 Miuix/HyperOS 风格 UI，以及自定义发布工作流。
+
+**跟进或合并上游 BeeCount 代码前，必须先完整阅读 [docs/upstream-sync.md](docs/upstream-sync.md)。** 禁止用上游文件整体覆盖本仓库的定制功能：必须保留 `android/app/src/main/kotlin/com/tntlikely/beecount/payment/` 自动记账链路、原生 Manifest/构建接入、数据库优惠字段及迁移、洞察页日视图日历改动、Miuix 主题文件和自定义发布工作流，再把上游修复手工移植进来。未经用户明确要求，不要自动执行 `git commit` 或 `git push`。
