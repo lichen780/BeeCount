@@ -98,6 +98,9 @@ object PaymentPageAnalyzer {
     private val CURRENCY_AMOUNT = Regex("""[¥￥]\s*$NUM""")
     private val YUAN_AMOUNT = Regex("""$NUM\s*元""")
     private val PLAIN_AMOUNT = Regex("""^-?[0-9]+(?:\.[0-9]{1,2})$""")
+    private val STATUS_TIME_LINE = Regex("""^(?:[01]?\d|2[0-3])[:：][0-5]\d$""")
+    private val STATUS_SPEED_LINE = Regex("""^\d+(?:[.,]\d+)?\s*(?:B|KB|MB|GB)/s$""", RegexOption.IGNORE_CASE)
+    private val STATUS_PERCENT_LINE = Regex("""^\d{1,3}%$""")
     private val SIGNED_DISCOUNT_AMOUNT =
         Regex("""(?<![0-9A-Za-z])(?:[-−－]\s*[¥￥]?\s*|[¥￥]\s*[-−－]\s*)$NUM""")
 
@@ -364,6 +367,10 @@ object PaymentPageAnalyzer {
         lines.forEachIndexed { i, rawLine ->
             val line = rawLine.trim()
             if (line.length > 40) return@forEachIndexed
+            // 状态栏噪声（时间、网速、电量百分比）即使出现在 OCR 文本里也不参与金额候选。
+            if (STATUS_TIME_LINE.matches(line) || STATUS_SPEED_LINE.matches(line) ||
+                STATUS_PERCENT_LINE.matches(line)
+            ) return@forEachIndexed
             val signedLine = line.startsWith("-") || line.startsWith("−") || line.startsWith("－")
             // OCR 把「订单金额」和右侧数值拆成两行时，把下一行归到该标签，避免 5.00 被当成独立实付金额。
             val previousLabel = if (i > 0) lines[i - 1].trim().trimEnd('：', ':') else null
@@ -424,7 +431,12 @@ object PaymentPageAnalyzer {
                 .replace(" ", "").replace(",", "")
             val currencyWhole = CURRENCY_AMOUNT.matchEntire(line)?.groupValues?.getOrNull(1)
             val yuanWhole = YUAN_AMOUNT.matchEntire(line)?.groupValues?.getOrNull(1)
-            val plainWhole = if (PLAIN_AMOUNT.matches(cleaned)) cleaned.removePrefix("-") else null
+            // 无货币符号/无标签的纯整数很可能是状态栏电量、时间或数量，必须有小数点才当金额。
+            val plainWhole = if (PLAIN_AMOUNT.matches(cleaned) && cleaned.contains('.')) {
+                cleaned.removePrefix("-")
+            } else {
+                null
+            }
             val numeric: String? = currencyWhole ?: yuanWhole ?: plainWhole
                 ?: when {
                     CURRENCY_AMOUNT.containsMatchIn(line) ->

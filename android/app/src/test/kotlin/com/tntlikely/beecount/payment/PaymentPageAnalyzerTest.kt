@@ -117,6 +117,22 @@ class PaymentPageAnalyzerTest {
     }
 
     @Test
+    fun statusBarNoise_isNeverParsedAsAmount() {
+        PaymentPendingCache.clearAll()
+        val noiseOnly = listOf("0.49 KB/s", "20:58", "74", "支付成功", "京东", "完成")
+        assertNull(PaymentPageAnalyzer.analyze("com.tencent.mm", noiseOnly, rules))
+
+        val withRealAmount = listOf(
+            "0.49 KB/s", "20:58", "74", "支付成功", "京东", "¥17.20", "完成"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", withRealAmount, rules)
+        assertNotNull(c)
+        assertEquals(17.20, c!!.amount, 0.001)
+        assertNull(c.originalAmount)
+        assertNull(c.discountAmount)
+    }
+
+    @Test
     fun pendingCache_expiresAfterTtl() {
         val pending = PaymentPending("com.tencent.mm", 5.0, "店", at = 10_000L)
         PaymentPendingCache.remember(pending)
