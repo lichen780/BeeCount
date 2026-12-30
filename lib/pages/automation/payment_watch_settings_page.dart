@@ -132,6 +132,7 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
       _debugEnabled = enabled;
       _debugLogs = logs;
     });
+    if (!enabled) _stopDebugTimer();
     _scrollLogsToBottom();
   }
 

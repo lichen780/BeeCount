@@ -3,8 +3,10 @@ package com.tntlikely.beecount.payment
 /**
  * 当前窗口的非文本结构指纹（不读取文字，只读取类名 / viewId / 控件类型）。
  *
- * 微信 8.0.81+ 会清空无障碍文字节点，但窗口结构和控件类型仍可能保留；
- * OCR 支付识别前先用它判断当前是支付页、聊天页还是图片/视频查看页。
+ * 微信 8.0.81+ 在无障碍模式下通常只暴露 nodes=1、root=null、classes=[-]、ids=[-]：
+ * 文字、节点类名、viewId 都读不到，不能依赖节点结构判断页面类型；
+ * 目前可用的只有 AccessibilityEvent.className（日志中的 MMWebViewUI / FrameLayout 等），
+ * 页面真正是什么内容还需要 OCR 文本守卫再次校验。
  */
 data class PaymentPageStructure(
     val packageName: String,
@@ -31,6 +33,7 @@ enum class PaymentPageGateDecision(
     val label: String,
 ) {
     ALLOW_PAYMENT(true, "微信支付页"),
+    ALLOW_WEBVIEW(true, "微信 WebView 账单页（OCR 后严格校验账单字段）"),
     CONTINUE_UNKNOWN(false, "未知页面（不自动 OCR，避免聊天图片/视频误识别）"),
     SKIP_MEDIA(false, "图片/视频查看页，跳过 OCR"),
     SKIP_CHAT(false, "微信聊天页，跳过 OCR"),
@@ -41,6 +44,10 @@ enum class PaymentPageGateDecision(
  *
  * 核心目标不是识别文字，而是阻止聊天页、图片查看器、视频播放器进入截图 OCR。
  * 支付宝不受此门禁影响（支付宝节点优先，节点本身就能区分页面类型）。
+ *
+ * 注意：微信节点类名/viewId 在实测中全部为空，MEDIA/CHAT 的节点类名与 viewId 判断
+ * 对微信基本不会命中；微信侧真正生效的是事件类名（ChattingUI / MMWebViewUI 等）、
+ * 未知页面默认不 OCR，以及 OCR 文本守卫对聊天/查看器关键词和账单字段的校验。
  */
 object PaymentPageGate {
     private val MEDIA_CLASS_HINTS = listOf(
@@ -85,6 +92,10 @@ object PaymentPageGate {
         "conversation",
         "chatroom",
     )
+    private val WEBVIEW_CLASS_HINTS = listOf(
+        "mmwebview",
+        "webviewui",
+    )
     private val PAY_HINTS = listOf(
         "wallet",
         "wxpaysdk",
@@ -128,6 +139,10 @@ object PaymentPageGate {
 
         if (PAY_HINTS.any { classes.contains(it) || ids.contains(it) }) {
             return PaymentPageGateDecision.ALLOW_PAYMENT
+        }
+        val eventClass = structure.eventClassName?.lowercase().orEmpty()
+        if (WEBVIEW_CLASS_HINTS.any { eventClass.contains(it) }) {
+            return PaymentPageGateDecision.ALLOW_WEBVIEW
         }
         return PaymentPageGateDecision.CONTINUE_UNKNOWN
     }

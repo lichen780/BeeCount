@@ -54,6 +54,19 @@ class PaymentPageGateTest {
     }
 
     @Test
+    fun wechatWalletBillWebView_isAllowedWithStrictGuard() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI",
+                nodeCount = 1,
+                rootClassName = null,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_WEBVIEW, decision)
+    }
+
+    @Test
     fun wechatWalletPage_isAllowed() {
         val decision = PaymentPageGate.evaluateWeChat(
             PaymentPageStructure(
@@ -64,6 +77,21 @@ class PaymentPageGateTest {
             ),
         )
         assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
+    }
+
+    @Test
+    fun wechatEmptyNodesWithGenericFrameLayoutEvent_doesNotOcr() {
+        // 真机日志：nodes=1 root=null classes=[-] ids=[-] event=android.widget.FrameLayout
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "android.widget.FrameLayout",
+                nodeCount = 1,
+                rootClassName = null,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.CONTINUE_UNKNOWN, decision)
+        org.junit.Assert.assertFalse(decision.allowOcr)
     }
 
     @Test

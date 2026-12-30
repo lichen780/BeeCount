@@ -32,8 +32,15 @@ object PaymentOcrGuard {
         "当前状态", "支付时间", "付款时间", "交易单号", "经营单号",
         "收单机构", "支付方式", "付款方式", "收款方",
     )
+    private val STRONG_BILL_HINTS = listOf(
+        "当前状态", "支付时间", "付款时间", "交易单号", "经营单号",
+        "收单机构", "支付方式", "付款方式", "账单详情", "交易详情", "支付凭证", "收款方",
+    )
 
-    fun checkWechatOcr(lines: List<String>): PaymentOcrGuardResult {
+    fun checkWechatOcr(
+        lines: List<String>,
+        strictBillFields: Boolean = false,
+    ): PaymentOcrGuardResult {
         val compact = lines.joinToString(" ").replace(Regex("""\s+"""), " ").trim()
         if (compact.isEmpty()) return PaymentOcrGuardResult(false, "OCR 文本为空")
 
@@ -58,6 +65,9 @@ object PaymentOcrGuard {
 
         if (PAY_PAGE_HINTS.none { compact.contains(it) }) {
             return PaymentOcrGuardResult(false, "缺少微信支付页面操作区/账单字段，疑似聊天截图或视频画面")
+        }
+        if (strictBillFields && STRONG_BILL_HINTS.none { compact.contains(it) }) {
+            return PaymentOcrGuardResult(false, "微信 WebView 缺少账单详情字段，拒绝仅含“完成”的支付截图画面")
         }
 
         return PaymentOcrGuardResult(true, "通过微信支付页面内容校验")

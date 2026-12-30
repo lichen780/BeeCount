@@ -47,6 +47,28 @@ class PaymentPageAnalyzerTest {
     }
 
     @Test
+    fun alipaySuccess_refreshedDiscountAmount_winsOverOriginalAmount() {
+        // 支付宝成功页会先显示 ¥1.9，0.5~1 秒后刷新为 ¥1.4、优惠0.5；
+        // 即使旧金额更靠近“支付成功”，也要选优惠后的实付金额。
+        val lines = listOf("支付成功", "¥1.9", "¥1.4", "优惠 0.5", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(1.4, c!!.amount, 0.001)
+        assertEquals(1.9, c.originalAmount!!, 0.001)
+        assertEquals(0.5, c.discountAmount!!, 0.001)
+    }
+
+    @Test
+    fun alipaySuccess_inlineDiscountLine_winsOverPreviousAmount() {
+        val lines = listOf("支付成功", "¥1.9", "¥1.4 优惠0.5", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(1.4, c!!.amount, 0.001)
+        assertEquals(1.9, c.originalAmount!!, 0.001)
+        assertEquals(0.5, c.discountAmount!!, 0.001)
+    }
+
+    @Test
     fun alipayBillDetail_negativePaidWinsOverOrderAmount() {
         val today = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         val lines = listOf(
@@ -60,13 +82,45 @@ class PaymentPageAnalyzerTest {
         assertEquals(1.56, c.discountAmount!!, 0.001)
     }
 
+
+    @Test
+    fun wechatBillDetail_balanceValueIsNotPaymentAmountAndTitleIsNotTransfer() {
+        val lines = listOf(
+            "南京世纪壹零殷兆龙", "12:05", "任网游网吧充值中心", "-0.80",
+            "当前状态", "支付成功", "支付时间", "2026年01月03日 12:00:00",
+            "商品", "常平骏锦网吧，电子身份认证服务套餐，花费0.8元",
+            "商户全称", "深圳市任网游科技发展有限公司",
+            "收单机构", "财付通支付科技有限公司", "支付方式", "零钱",
+            "交易单号", "4500000000202612250000000003",
+            "商户单号", "A202600000000000000001",
+            "零钱余额", "0.42", "账单服务", "对订单有疑惑", "申请电子凭证"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(0.80, c!!.amount, 0.001)
+        assertEquals("4500000000202612250000000003", c.tradeNo)
+        assertNull(c.discountAmount)
+    }
+
+    @Test
+    fun wechatBillDetail_lingqianMingxiTitleIsNotInternalTransfer() {
+        val lines = listOf(
+            "X", "零钱明细", "任网游网吧充值中心", "-0.80",
+            "当前状态", "支付成功", "支付时间", "2026年01月03日 12:00:00",
+            "交易单号", "4500000000202612250000000003"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(0.80, c!!.amount, 0.001)
+    }
+
     @Test
     fun wechatMerchantAboveAmount_isFoundAndNoDiscount() {
-        val lines = listOf("支付成功", "董生", "¥6.00", "摇一摇，有优惠", "完成")
+        val lines = listOf("支付成功", "示例商户", "¥6.00", "摇一摇，有优惠", "完成")
         val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
         assertNotNull(c)
         assertEquals(6.00, c!!.amount, 0.001)
-        assertEquals("董生", c.merchant)
+        assertEquals("示例商户", c.merchant)
         assertNull(c.discountAmount)
     }
 
@@ -137,11 +191,11 @@ class PaymentPageAnalyzerTest {
         val lines = listOf(
             "服务消息", "支付消息", "12月统计支出", "2026年度总结",
             "零食有鸣（广东广州增城区金泽豪庭小区店）", "18:23", "付款成功", "¥1.47", "查看详情",
-            "付款方式 广州农村商业银行储蓄卡(5904)", "抵扣金额 到店支付立减券 0.43",
+            "付款方式 广州农村商业银行储蓄卡(0000)", "抵扣金额 到店支付立减券 0.43",
             "深圳巨能装科技有限公司", "18:20", "付款成功", "¥59.02", "查看详情",
-            "付款方式 广州农村商业银行储蓄卡(5904)",
+            "付款方式 广州农村商业银行储蓄卡(0000)",
             "零食有鸣（广东广州增城区金泽豪庭小区店）", "14:58", "付款成功", "¥2.27", "查看详情",
-            "付款方式 广州农村商业银行储蓄卡(5904)", "抵扣金额 到店支付立减券 0.63"
+            "付款方式 广州农村商业银行储蓄卡(0000)", "抵扣金额 到店支付立减券 0.63"
         )
         assertNull(PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules))
         assertTrue(
@@ -159,28 +213,28 @@ class PaymentPageAnalyzerTest {
     @Test
     fun wechatBillDetail_tradeDetailTab_isNotMerchant() {
         val lines = listOf(
-            "董生", "主页", "交易详情", "-6.00", "董生", "当前状态", "支付成功",
-            "支付时间", "2026年12月29日 09:18:32", "交易单号", "4500000400202612295791367335"
+            "示例商户", "主页", "交易详情", "-6.00", "示例商户", "当前状态", "支付成功",
+            "支付时间", "2026年01月01日 12:00:00", "交易单号", "4500000000202612290000000001"
         )
         val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
         assertNotNull(c)
         assertEquals(6.00, c!!.amount, 0.001)
-        assertEquals("董生", c.merchant)
+        assertEquals("示例商户", c.merchant)
     }
 
     @Test
     fun wechatBillDetail_mergedCollectingInstitutionLine_isNotMerchant() {
         val lines = listOf(
-            "23:38", "董生", "留言", "主页", "交易详情", "-6.00", "董生",
+            "23:38", "示例商户", "留言", "主页", "交易详情", "-6.00", "示例商户",
             "当前状态 支付成功",
             "收单机构 财付通支付科技有限公司",
-            "支付时间 2026年12月29日 09:18:32",
-            "交易单号 4500000400202612295791367335"
+            "支付时间 2026年01月01日 12:00:00",
+            "交易单号 4500000000202612290000000001"
         )
         val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
         assertNotNull(c)
         assertEquals(6.00, c!!.amount, 0.001)
-        assertEquals("董生", c.merchant)
-        assertEquals("4500000400202612295791367335", c.tradeNo)
+        assertEquals("示例商户", c.merchant)
+        assertEquals("4500000000202612290000000001", c.tradeNo)
     }
 }

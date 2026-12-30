@@ -59,8 +59,7 @@ object PaymentPageAnalyzer {
         "提现记录", "提现进度", "已到账银行卡",
         "零钱充值", "充值到零钱", "充值到余额", "转入零钱通", "转出零钱通",
         "自动转入零钱通", "零钱通转入", "零钱通转出",
-        "余额宝转入", "余额宝转出", "转入余额宝", "转出余额宝", "自动转入余额宝",
-        "零钱明细"
+        "余额宝转入", "余额宝转出", "转入余额宝", "转出余额宝", "自动转入余额宝"
     )
     private val INTERNAL_TRANSFER_RECEIPT_FIELDS = listOf(
         "到账时间", "支付时间", "交易单号", "订单号", "银行卡", "服务费",
@@ -391,9 +390,27 @@ object PaymentPageAnalyzer {
         val labeledAmount = labeledAmountRegex(rules)
         val noiseAmount = noiseAmountRegex(rules)
 
+        // 零钱余额/账户余额/可用余额等是支付后的账户余额，不是本笔消费金额。
+        // OCR 常把标签和数值拆成两行，因此同时检查当前行和上一行。
+        val balanceLabelIndexes = lines.mapIndexedNotNull { i, line ->
+            val compact = line.replace(" ", "")
+            if (compact.contains("余额") &&
+                !compact.contains("余额宝") &&
+                compact.length <= 12
+            ) {
+                i
+            } else {
+                null
+            }
+        }.toSet()
+
         lines.forEachIndexed { i, rawLine ->
             val line = rawLine.trim()
             if (line.length > 40) return@forEachIndexed
+            val previousIndex = i - 1
+            if (i in balanceLabelIndexes || previousIndex in balanceLabelIndexes) {
+                return@forEachIndexed
+            }
             // 状态栏噪声（时间、网速、电量百分比）即使出现在 OCR 文本里也不参与金额候选。
             if (STATUS_TIME_LINE.matches(line) || STATUS_SPEED_LINE.matches(line) ||
                 STATUS_PERCENT_LINE.matches(line)
@@ -435,7 +452,15 @@ object PaymentPageAnalyzer {
                     ?: PLAIN_AMOUNT.matchEntire(prefix)?.value?.removePrefix("-")
                 val v = prefixAmount?.let(::parseAmount)
                 if (v != null) {
-                    loose.add(AmountHit(index = i, value = v, strongLabel = false, fromLabel = false))
+                    loose.add(
+                        AmountHit(
+                            index = i,
+                            value = v,
+                            strongLabel = false,
+                            fromLabel = false,
+                            standalone = true,
+                        )
+                    )
                 }
                 return@forEachIndexed
             }
@@ -496,6 +521,9 @@ object PaymentPageAnalyzer {
         if (loose.isNotEmpty()) {
             val positiveStandalone = loose.filter { it.standalone && !it.negative }
             if (positiveStandalone.isNotEmpty()) {
+                // 页面同时出现原金额和优惠后金额时（如 ¥1.9 / ¥1.4 / 优惠0.5），
+                // 优先选满足「较小金额 + 优惠金额 = 较大金额」的实付金额，避免抓到优惠前原价。
+                pickPaidAmountByDiscountRelation(positiveStandalone, lines, rules)?.let { return it }
                 return positiveStandalone.minWithOrNull(
                     compareBy<AmountHit> { distance(it.index, markerIndex) }
                         .thenBy { if (it.index >= markerIndex) 0 else 1 }
@@ -527,6 +555,51 @@ object PaymentPageAnalyzer {
             )
         }
         return null
+    }
+
+    /** 页面中所有带优惠标签或负号优惠的数值（如「优惠 0.5」「立减券 -¥0.5」）。 */
+    private fun discountAmountsInLines(lines: List<String>, rules: PaymentRules): List<Double> {
+        val discountRegex = labelAmountRegex(
+            rules.discountLabels.ifEmpty { rules.noiseAmountWords }
+        )
+        val out = ArrayList<Double>()
+        lines.forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.length > 48) return@forEach
+            if (discountRegex != null) {
+                discountRegex.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
+                    if (v > 0) out.add(v)
+                }
+            }
+            SIGNED_DISCOUNT_AMOUNT.find(line)?.groupValues?.getOrNull(1)?.let(::parseAmount)?.let { v ->
+                if (v > 0) out.add(v)
+            }
+        }
+        return out.distinctBy { round2(it) }
+    }
+
+    /**
+     * 若页面里存在「较小金额 + 优惠金额 = 较大金额」的组合，较小金额才是实付金额。
+     * 典型场景：支付宝成功页先显示 ¥1.9，随后刷新为 ¥1.4、优惠0.5。
+     */
+    private fun pickPaidAmountByDiscountRelation(
+        hits: List<AmountHit>,
+        lines: List<String>,
+        rules: PaymentRules,
+    ): AmountHit? {
+        if (hits.size < 2) return null
+        val discounts = discountAmountsInLines(lines, rules)
+        if (discounts.isEmpty()) return null
+        val totalDiscount = round2(discounts.sum())
+        val paidCandidates = hits.filter { paid ->
+            hits.any { other ->
+                other.index != paid.index &&
+                    other.value > paid.value + 0.005 &&
+                    (abs(paid.value + totalDiscount - other.value) <= 0.02 ||
+                        discounts.any { d -> abs(paid.value + d - other.value) <= 0.02 })
+            }
+        }
+        return paidCandidates.minByOrNull { it.value }
     }
 
     /**
@@ -880,7 +953,7 @@ object PaymentPageAnalyzer {
                 return candidate
             }
 
-            // 微信账单详情也可能把交易对象放在金额正下方（如「-6.00 / 董生」）。
+            // 微信账单详情也可能把交易对象放在金额正下方（如「-6.00 / 示例商户」）。
             // 这里必须优先于后面的“收单机构=财付通支付科技有限公司”，否则带“公司”
             // 的机构名会被商户打分逻辑误选。
             val belowEnd = (amountIndex + 2).coerceAtMost(lines.lastIndex)
@@ -916,7 +989,7 @@ object PaymentPageAnalyzer {
             }
             if (fallbackBest != null) break
         }
-        // 4.5) 金额正上方也可能是商户名（如微信「支付成功 / 董生 / ¥6.00」）。
+        // 4.5) 金额正上方也可能是商户名（如微信「支付成功 / 示例商户 / ¥6.00」）。
         // 只在金额下方没有候选时向上找 1~3 行，并跳过成功标记行。
         if (fallbackBest == null) {
             val from = (amountIndex - 1).coerceAtLeast(0)
