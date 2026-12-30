@@ -11,8 +11,10 @@ import java.util.UUID
  *
  * 去重分两层（参考 smart-record / Biller-Android）：
  * - 展示窗口 90s：同一笔付款在 90 秒内反复触发页面事件不会连续弹卡片；
- * - 关闭短冷却 4s：用户关闭快记面板只吞掉关闭面板引发的当次页面事件；
- *   数据库中仍没有这笔记录时，下次重新显示该页面必须再次弹窗。
+ * - 无数据库记录的关闭短冷却 5s：只吞掉关闭面板引发的当次页面事件；
+ *   数据库中仍没有这笔记录时，下次重新显示该页面必须再次弹窗；
+ * - 数据库已有相关记录的关闭冷却 90s：用户取消重复确认或当天已入账时，
+ *   90 秒内不再重复确认，且切换页面不清掉这个长冷却。
  * 签名 = 包名 + 金额 + 交易号（有交易号优先，跨时间桶稳定）；没有交易号时拼商户 + 5 分钟时间桶。
  */
 object PaymentWatchStore {
@@ -21,6 +23,7 @@ object PaymentWatchStore {
     private const val KEY_WATCHED_APPS = "watched_app_packages"
     private const val KEY_RECENT = "recent_signatures"
     private const val KEY_DISMISSED = "dismissed_signatures"
+    private const val KEY_EXISTING_RECORD_DISMISSED = "existing_record_dismissed_signatures"
     private const val KEY_PENDING = "pending_payment"
     private const val KEY_KEEP_ALIVE_NOTIFICATION = "keep_alive_notification"
     private const val KEY_DEBUG_WIN_W = "debug_win_width"
@@ -34,7 +37,8 @@ object PaymentWatchStore {
     private const val CROSS_CHANNEL_WINDOW_MS = 120_000L
     private const val SAME_PAGE_WINDOW_MS = 5 * 60_000L
     private const val ONE_SIDE_TRADE_NO_WINDOW_MS = 20 * 60_000L
-    private const val DISMISS_WINDOW_MS = 4_000L
+    private const val SHORT_DISMISS_WINDOW_MS = 5_000L
+    private const val EXISTING_RECORD_COOLDOWN_MS = 90_000L
     private const val EVENT_RETENTION_WINDOW_MS = 20 * 60_000L
     private const val MAX_EVENTS = 64
     private const val PENDING_TTL_MS = 15 * 60_000L
@@ -131,21 +135,31 @@ object PaymentWatchStore {
     fun decide(context: Context, signature: String): String? {
         val now = System.currentTimeMillis()
         val dismissed = readMap(context, KEY_DISMISSED)
-        prune(dismissed, now, DISMISS_WINDOW_MS)
-        if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
+        prune(dismissed, now, SHORT_DISMISS_WINDOW_MS)
+        val existingDismissed = readMap(context, KEY_EXISTING_RECORD_DISMISSED)
+        prune(existingDismissed, now, EXISTING_RECORD_COOLDOWN_MS)
+        if (dismissed[signature]?.let { now - it <= SHORT_DISMISS_WINDOW_MS } == true) {
             writeMap(context, KEY_DISMISSED, dismissed)
+            writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
             return "刚刚关闭过同一笔付款（短冷却）"
+        }
+        if (existingDismissed[signature]?.let { now - it <= EXISTING_RECORD_COOLDOWN_MS } == true) {
+            writeMap(context, KEY_DISMISSED, dismissed)
+            writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
+            return "数据库已有相关记录，90 秒内不再重复确认"
         }
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
         if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true) {
             writeMap(context, KEY_RECENT, recent)
             writeMap(context, KEY_DISMISSED, dismissed)
+            writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
             return "90 秒内已弹过同一笔付款"
         }
         recent[signature] = now
         writeMap(context, KEY_RECENT, recent)
         writeMap(context, KEY_DISMISSED, dismissed)
+        writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
         return null
     }
 
@@ -158,15 +172,20 @@ object PaymentWatchStore {
         val now = System.currentTimeMillis()
         val signature = signature(candidate)
         val dismissed = readMap(context, KEY_DISMISSED)
-        prune(dismissed, now, DISMISS_WINDOW_MS)
+        prune(dismissed, now, SHORT_DISMISS_WINDOW_MS)
+        val existingDismissed = readMap(context, KEY_EXISTING_RECORD_DISMISSED)
+        prune(existingDismissed, now, EXISTING_RECORD_COOLDOWN_MS)
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
         val trimmed = readEvents(context)
             .filter { now - it.at in 0..EVENT_RETENTION_WINDOW_MS }
             .takeLast(MAX_EVENTS)
 
-        if (dismissed[signature]?.let { now - it <= DISMISS_WINDOW_MS } == true) {
-            return "刚刚关闭过同一笔付款（短冷却）"
+        if (dismissed[signature]?.let { now - it <= SHORT_DISMISS_WINDOW_MS } == true) {
+            return "刚刚关闭过同一笔付款（5 秒短冷却）"
+        }
+        if (existingDismissed[signature]?.let { now - it <= EXISTING_RECORD_COOLDOWN_MS } == true) {
+            return "数据库已有相关记录，90 秒内不再重复确认"
         }
         if (recent[signature]?.let { now - it <= SHOW_WINDOW_MS } == true ||
             trimmed.any { it.key == signature && now - it.at <= SHOW_WINDOW_MS }
@@ -223,12 +242,15 @@ object PaymentWatchStore {
         val now = System.currentTimeMillis()
         val signature = signature(candidate)
         val dismissed = readMap(context, KEY_DISMISSED)
-        prune(dismissed, now, DISMISS_WINDOW_MS)
+        prune(dismissed, now, SHORT_DISMISS_WINDOW_MS)
+        val existingDismissed = readMap(context, KEY_EXISTING_RECORD_DISMISSED)
+        prune(existingDismissed, now, EXISTING_RECORD_COOLDOWN_MS)
         val recent = readMap(context, KEY_RECENT)
         prune(recent, now, SHOW_WINDOW_MS)
         recent[signature] = now
         writeMap(context, KEY_RECENT, recent)
         writeMap(context, KEY_DISMISSED, dismissed)
+        writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
 
         val trimmed = readEvents(context)
             .filter { now - it.at in 0..EVENT_RETENTION_WINDOW_MS }
@@ -254,11 +276,26 @@ object PaymentWatchStore {
      * 不能被 90 秒 / 5 分钟 / 20 分钟等展示去重规则继续挡住。
      */
     @Synchronized
-    fun clearShown(context: Context, candidate: PaymentCandidate) {
+    fun clearShown(
+        context: Context,
+        candidate: PaymentCandidate,
+        removeExistingDismissed: Boolean = true,
+    ) {
         val signature = signature(candidate)
         val recent = readMap(context, KEY_RECENT)
         recent.remove(signature)
         writeMap(context, KEY_RECENT, recent)
+
+        val dismissed = readMap(context, KEY_DISMISSED)
+        if (dismissed.remove(signature) != null) {
+            writeMap(context, KEY_DISMISSED, dismissed)
+        }
+        if (removeExistingDismissed) {
+            val existingDismissed = readMap(context, KEY_EXISTING_RECORD_DISMISSED)
+            if (existingDismissed.remove(signature) != null) {
+                writeMap(context, KEY_EXISTING_RECORD_DISMISSED, existingDismissed)
+            }
+        }
 
         val page = pageHash(candidate)
         val merchant = candidate.merchant?.trim().orEmpty()
@@ -276,7 +313,10 @@ object PaymentWatchStore {
         saveEvents(context, events)
     }
 
-    /** 页面切换（窗口状态变化）后清掉该 App 的关闭短冷却，重新显示同一页时立即允许弹窗。 */
+    /**
+     * 页面切换（窗口状态变化）后清掉该 App 的无记录短冷却，重新显示同一页时立即允许弹窗。
+     * 数据库已有记录的 90 秒冷却不随切页清除，避免用户取消重复确认后切走再回来又被打扰。
+     */
     @Synchronized
     fun clearDismissedForPackage(context: Context, packageName: String) {
         val dismissed = readMap(context, KEY_DISMISSED)
@@ -292,7 +332,8 @@ object PaymentWatchStore {
     /**
      * 去重判定（带候选信息）：返回 null 表示可以弹卡片并顺手登记展示。
      * 规则：
-     * - 关闭面板后 4 秒短冷却（仅吞掉关闭面板引发的当次事件）；
+     * - 无数据库记录时，关闭面板后 5 秒短冷却（仅吞掉关闭面板引发的当次事件）；
+     * - 数据库已有相关记录时，取消重复确认后 90 秒内不再重复确认；
      * - 90 秒内同一签名已弹过不重复弹；
      * - 120 秒内不同通道（通知 ↔ 识屏）识别到同包名同金额，视为同一笔，避免双弹窗；
      * - 无交易号时，同包名 + 同金额 + 同商户 + 同页面指纹在 5 分钟内只弹一次，
@@ -376,13 +417,31 @@ object PaymentWatchStore {
         }
     }
 
+    /**
+     * 记录用户关闭弹窗的时间。
+     * @param existingRecord true 表示数据库已有相关记录，使用 90 秒冷却；
+     * false 表示数据库无记录，只使用 5 秒短冷却吞掉关闭动作自身触发的事件。
+     */
     @Synchronized
-    fun markDismissed(context: Context, signature: String) {
+    fun markDismissed(context: Context, signature: String, existingRecord: Boolean = false) {
         val now = System.currentTimeMillis()
-        val dismissed = readMap(context, KEY_DISMISSED)
-        prune(dismissed, now, DISMISS_WINDOW_MS)
-        dismissed[signature] = now
-        writeMap(context, KEY_DISMISSED, dismissed)
+        if (existingRecord) {
+            val dismissed = readMap(context, KEY_EXISTING_RECORD_DISMISSED)
+            prune(dismissed, now, EXISTING_RECORD_COOLDOWN_MS)
+            dismissed[signature] = now
+            writeMap(context, KEY_EXISTING_RECORD_DISMISSED, dismissed)
+        } else {
+            val dismissed = readMap(context, KEY_DISMISSED)
+            prune(dismissed, now, SHORT_DISMISS_WINDOW_MS)
+            dismissed[signature] = now
+            writeMap(context, KEY_DISMISSED, dismissed)
+        }
+    }
+
+    /** 当天数据库已命中相关记录时，登记 90 秒重复识别冷却。 */
+    @Synchronized
+    fun markExistingRecordCooldown(context: Context, candidate: PaymentCandidate) {
+        markDismissed(context, signature(candidate), existingRecord = true)
     }
 
     @Synchronized

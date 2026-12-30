@@ -684,7 +684,8 @@ class PaymentQuickRecordOverlay(
 
     private fun initialNote(): String {
         val merchant = candidate.merchant?.trim().orEmpty()
-        return if (merchant.isNotEmpty()) "${candidate.appLabel} · $merchant" else candidate.appLabel
+        val channelName = PaymentWatchApps.paymentDisplayName(candidate.packageName, candidate.appLabel)
+        return if (merchant.isNotEmpty()) "$channelName · $merchant" else channelName
     }
 
     private fun buildRow(badgeText: String, label: String, badgeBg: Int, content: View): View {

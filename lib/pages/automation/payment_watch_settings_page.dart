@@ -313,6 +313,31 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
     }
   }
 
+  Widget _buildAppIcon(PaymentWatchedApp app, ThemeData theme) {
+    final asset = app.iconAsset;
+    final fallback = SizedBox(
+      width: 28,
+      height: 28,
+      child: Icon(
+        Icons.apps_outlined,
+        size: 24,
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+    if (asset == null) return fallback;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.asset(
+        asset,
+        width: 28,
+        height: 28,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => fallback,
+      ),
+    );
+  }
+
   Widget _buildCloudRulesCard(ThemeData theme, ColorScheme scheme, bool zh) {
     String t(String cn, String en) => zh ? cn : en;
     final source = (_rulesStatus['source'] ?? 'none').toString();
@@ -678,6 +703,8 @@ class _PaymentWatchSettingsPageState extends State<PaymentWatchSettingsPage>
                                       _onToggleApp(_apps[i], enabled),
                             ),
                             const SizedBox(width: 12),
+                            _buildAppIcon(_apps[i], theme),
+                            const SizedBox(width: 10),
                             Expanded(
                               child: Text(
                                 _apps[i].label,

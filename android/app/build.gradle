@@ -10,7 +10,7 @@ def buildingAppBundle = gradle.startParameter.taskNames.any { it.toLowerCase().c
 // Explicit APK-only switch used by the audited Beta/local wrapper. Normal
 // release builds retain the established multi-ABI outputs.
 def requestedApkAbi = System.getenv('BEECOUNT_APK_ABI') ?: ''
-def paymentRulesUrl = System.getenv('PAYMENT_RULES_URL') ?: 'https://aka.doubaocdn.com/s/E4S3vBwCs5'
+def paymentRulesUrl = System.getenv('PAYMENT_RULES_URL') ?: 'https://raw.githubusercontent.com/lichen780/BeeCount/main/payment_rules.json'
 if (requestedApkAbi && requestedApkAbi != 'arm64-v8a') {
     throw new GradleException('Unsupported BEECOUNT_APK_ABI')
 }

@@ -148,6 +148,7 @@ flutter:
     - assets/logo2.png
     - assets/icons/
     - assets/icons/social/
+    - assets/payment_apps/
     - assets/images/
     - assets/header_skins/
     - assets/community_skins/

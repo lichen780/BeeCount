@@ -63,6 +63,23 @@ class PaymentWatchedApp {
   final String label;
   final bool enabled;
 
+  /// 随 APK 内置的 App 图标资源，不依赖本机安装包或系统图标读取。
+  String? get iconAsset => _builtinAppIcons[packageName];
+
+  static const Map<String, String> _builtinAppIcons = {
+    'com.tencent.mm': 'assets/payment_apps/wechat.png',
+    'com.eg.android.AlipayGphone': 'assets/payment_apps/alipay.png',
+    'com.ss.android.ugc.aweme': 'assets/payment_apps/douyin.png',
+    'com.ss.android.ugc.aweme.lite': 'assets/payment_apps/douyin_lite.png',
+    'com.taobao.taobao': 'assets/payment_apps/taobao.png',
+    'com.tmall.wireless': 'assets/payment_apps/tmall.png',
+    'com.jingdong.app.mall': 'assets/payment_apps/jd.png',
+    'com.xunmeng.pinduoduo': 'assets/payment_apps/pinduoduo.png',
+    'com.sankuai.meituan': 'assets/payment_apps/meituan.png',
+    'com.unionpay': 'assets/payment_apps/unionpay.png',
+    'com.sdu.didi.psnger': 'assets/payment_apps/didi.png',
+  };
+
   factory PaymentWatchedApp.fromJson(Map<String, dynamic> json) {
     return PaymentWatchedApp(
       packageName: (json['packageName'] ?? '').toString(),

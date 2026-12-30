@@ -17,7 +17,7 @@ class PaymentPageAnalyzerTest {
         compositeRules = emptyList(),
         strongAmountLabels = setOf("实付", "付款金额", "交易金额", "支付金额", "实际支付"),
         otherAmountLabels = setOf("订单金额", "商品金额", "商品总价", "应付金额"),
-        ocrStatusPrefixes = emptyList(),
+        ocrStatusPrefixes = listOf("当前状态", "交易状态", "支付状态", "付款状态", "订单状态", "当前进度", "状态"),
         noiseAmountWords = listOf("优惠", "原价", "立减", "红包", "积分", "余额", "已优惠"),
         originalLabels = listOf("原价", "订单金额", "商品金额", "商品总价"),
         discountLabels = listOf("已优惠", "优惠", "立减", "立减券", "红包", "抵扣", "减免"),
@@ -166,5 +166,21 @@ class PaymentPageAnalyzerTest {
         assertNotNull(c)
         assertEquals(6.00, c!!.amount, 0.001)
         assertEquals("董生", c.merchant)
+    }
+
+    @Test
+    fun wechatBillDetail_mergedCollectingInstitutionLine_isNotMerchant() {
+        val lines = listOf(
+            "23:38", "董生", "留言", "主页", "交易详情", "-6.00", "董生",
+            "当前状态 支付成功",
+            "收单机构 财付通支付科技有限公司",
+            "支付时间 2026年12月29日 09:18:32",
+            "交易单号 4500000400202612295791367335"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(6.00, c!!.amount, 0.001)
+        assertEquals("董生", c.merchant)
+        assertEquals("4500000400202612295791367335", c.tradeNo)
     }
 }

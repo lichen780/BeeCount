@@ -4,10 +4,13 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.TargetApi
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,8 +30,10 @@ import com.tntlikely.beecount.LoggerPlugin
  * 流程：
  * 1. 只接收白名单 App（PaymentWatchApps）的窗口/内容变化事件；
  * 2. 防抖 350ms 后遍历当前窗口节点文本（跳过输入框/密码框），交给 PaymentPageAnalyzer 判定；
- * 3. 微信窗口直接 takeScreenshot() + PaddleOCR PP-OCRv6 Tiny 本地精简 OCR（不再等待节点为空）；
- *    其他 App 遍历当前窗口节点文本；微信截图能力不可用时才退回节点读取；
+ * 3. 微信窗口仅在页面切换时做一次直接截屏 OCR + 一次短延迟补拍，截图前先读取窗口结构
+ *    拦截聊天页/图片查看器/视频播放器；OCR 结果还会过媒体特征与支付页面字段校验；
+ *    支付宝及其他 App 优先读取无障碍节点文本，只有节点为空、或支付宝节点未命中成功页且出现成功提示时
+ *    才回退截图 OCR；微信截图能力不可用时才退回节点读取；
  * 4. 命中「支付成功」等页面 → PaymentWatchStore 去重 → 原地底部快记面板（TYPE_ACCESSIBILITY_OVERLAY）：
  *    所有监听 App 都在当前页面内操作，面板可直接改金额/类别/账户/账本/备注，「保存账单」直接写入
  *    BeeCount 的 SQLite；不跳转、不拉起 BeeCount。数据库暂时不可读时也只在面板内提示。
@@ -48,10 +53,22 @@ open class PaymentWatchService : AccessibilityService() {
         private const val MAX_DEBUG_TEXT = 1500
 
         /** 微信 8.0.81+ 会清空无障碍节点；微信窗口出现后直接截屏 OCR，不再先等节点重试为空。 */
-        private const val WECHAT_PACKAGE = "com.tencent.mm"
-        private const val ALIPAY_PACKAGE = "com.eg.android.AlipayGphone"
+        private const val WECHAT_PACKAGE = PaymentRecognitionPolicy.WECHAT_PACKAGE
+        private const val ALIPAY_PACKAGE = PaymentRecognitionPolicy.ALIPAY_PACKAGE
         private const val OCR_MIN_INTERVAL_MS = 1500L
         private const val OCR_SETTLE_MS = 450L
+        private const val WECHAT_OCR_RETRY_DELAY_MS = 2000L
+        private val MEDIA_CONTAINER_CLASSES = setOf(
+            "photoview",
+            "subsamplingscaleimageview",
+            "subscaleview",
+            "surfaceview",
+            "textureview",
+            "videoview",
+            "playerview",
+            "exoplayer",
+            "videoplayer",
+        )
 
         /**
          * 实际在 Manifest 注册的服务组件名。使用 SelectToSpeak 兼容壳类
@@ -137,6 +154,12 @@ open class PaymentWatchService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val pendingChecks = HashMap<String, Runnable>()
     private var pendingNotificationFallback: Runnable? = null
+    private var wechatOcrRetry: Runnable? = null
+    private var wechatOcrRetryToken = 0
+    private var pendingOcrStart: Runnable? = null
+    private var ocrGeneration = 0
+    private var ocrDebugOverlayHidden = false
+    private var screenReceiverRegistered = false
     private var duplicateConfirmOverlay: PaymentDuplicateConfirmOverlay? = null
     private val retryCounts = HashMap<String, Int>()
     private val retryRunnables = HashMap<String, Runnable>()
@@ -145,6 +168,7 @@ open class PaymentWatchService : AccessibilityService() {
     private var quickOverlay: PaymentQuickRecordOverlay? = null
     private var quickOverlayPkg: String? = null
     private var quickOverlayCandidate: PaymentCandidate? = null
+    private var quickOverlayExistingRecord = false
     private var debugOverlay: PaymentDebugOverlay? = null
     private var debugOverlaySuppressed = false
 
@@ -160,10 +184,76 @@ open class PaymentWatchService : AccessibilityService() {
         }
     }
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    dlog("屏幕", "屏幕熄灭，取消待执行的识别/OCR/弹窗")
+                    cancelRecognitionForScreenOff()
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    dlog("屏幕", "屏幕点亮/解锁，恢复监听")
+                    if (isScreenInteractive() && ocrDebugOverlayHidden) {
+                        restoreDebugOverlay(true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        } catch (e: Exception) {
+            dlog("异常", "注册屏幕状态监听失败: ${e.message}")
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        screenReceiverRegistered = false
+        try {
+            unregisterReceiver(screenReceiver)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 息屏/锁屏时清理所有待执行任务，避免停留在可识别页面时息屏后继续 OCR 或弹窗。 */
+    private fun cancelRecognitionForScreenOff() {
+        pendingChecks.values.forEach { handler.removeCallbacks(it) }
+        pendingChecks.clear()
+        retryRunnables.values.forEach { handler.removeCallbacks(it) }
+        retryRunnables.clear()
+        retryCounts.clear()
+        wechatOcrRetry?.let { handler.removeCallbacks(it) }
+        wechatOcrRetry = null
+        wechatOcrRetryToken++
+        pendingNotificationFallback?.let { handler.removeCallbacks(it) }
+        pendingNotificationFallback = null
+        pendingOcrStart?.let { handler.removeCallbacks(it) }
+        pendingOcrStart = null
+        ocrGeneration++
+        ocrInFlight = false
+        duplicateConfirmOverlay?.dismiss()
+        duplicateConfirmOverlay = null
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         isConnected = true
+        registerScreenReceiver()
         applyServiceInfo()
         syncDebugOverlayInternal()
         PaymentRulesStore.maybeRefreshAsync(applicationContext)
@@ -241,6 +331,7 @@ open class PaymentWatchService : AccessibilityService() {
         ) {
             return
         }
+        if (!isScreenInteractive()) return
         val typeName = when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> "窗口切换"
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> "内容变化"
@@ -260,27 +351,57 @@ open class PaymentWatchService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         ) {
             val unsaved = quickOverlayCandidate
+            val wasExistingRecord = quickOverlayExistingRecord
             quickOverlay?.dismiss(notifyDismissed = false)
             quickOverlay = null
             quickOverlayPkg = null
             quickOverlayCandidate = null
-            if (unsaved != null) PaymentWatchStore.clearShown(this, unsaved)
-            dlog("弹窗", "切换到了其他 App（$pkg），已收起未保存的快记面板")
+            quickOverlayExistingRecord = false
+            if (unsaved != null) {
+                PaymentWatchStore.clearShown(
+                    this,
+                    unsaved,
+                    removeExistingDismissed = !wasExistingRecord,
+                )
+                if (wasExistingRecord) {
+                    PaymentWatchStore.markDismissed(
+                        this,
+                        PaymentWatchStore.signature(unsaved),
+                        existingRecord = true,
+                    )
+                }
+            }
+            dlog(
+                "弹窗",
+                if (wasExistingRecord) {
+                    "切换到了其他 App（$pkg），已收起已有数据库记录的快记面板并保留 90 秒冷却"
+                } else {
+                    "切换到了其他 App（$pkg），已收起未保存的快记面板"
+                }
+            )
         }
 
         // 成功页出现时内容变化事件会连续来很多次：按包名合并，最后一次事件后 350ms 再检查
         pendingChecks.remove(pkg)?.let { handler.removeCallbacks(it) }
         retryRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
         retryCounts[pkg] = 0
+        val eventType = event.eventType
+        val eventClassName = event.className?.toString()
         val runnable = Runnable {
             pendingChecks.remove(pkg)
-            inspect(pkg, typeName, 0)
+            inspect(pkg, typeName, 0, eventType, eventClassName)
         }
         pendingChecks[pkg] = runnable
         handler.postDelayed(runnable, DEBOUNCE_MS)
     }
 
-    private fun inspect(pkg: String, eventTypeName: String, attempt: Int) {
+    private fun inspect(
+        pkg: String,
+        eventTypeName: String,
+        attempt: Int,
+        eventType: Int = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+        eventClassName: String? = null,
+    ) {
         if (!isScreenInteractive()) {
             dlog("跳过", "[$pkg/$eventTypeName] 屏幕未点亮或已锁屏，不做识别")
             return
@@ -288,29 +409,42 @@ open class PaymentWatchService : AccessibilityService() {
         // 快记面板还开着时不重复识别/截图（否则 OCR 会把面板自身的文字也截进去）
         if (quickOverlay?.isShowing == true) return
 
-        // 微信直接截图 OCR：不等待节点，避免 8.0.81+ 清空节点导致的延迟/漏识别。
-        // 支付宝也直接截图 OCR：支付宝部分版本会合并/清空无障碍节点文字，OCR 结果更稳定。
-        if (pkg == WECHAT_PACKAGE || pkg == ALIPAY_PACKAGE) {
-            val appName = if (pkg == WECHAT_PACKAGE) "微信" else "支付宝"
-            val scheduled = scheduleOcrCapture(pkg, eventTypeName, "${appName}直接OCR")
-            if (scheduled) return
-            dlog("OCR", "$appName 截图 OCR 不可用，退回无障碍节点读取")
+        // 微信 8.0.81+ 会清空无障碍节点，只能直接截图 OCR；
+        // 支付宝可以正常读取无障碍节点，不能跳过节点直接截图，只有节点读取失败时才回退 OCR。
+        if (PaymentRecognitionPolicy.ocrFirst(pkg)) {
+            if (pkg == WECHAT_PACKAGE) {
+                // 微信内容变化事件非常频繁（聊天动画、视频播放进度等），只在页面切换时做一次主 OCR，
+                // 再由 scheduleWeChatOcrRetry 做一次短延迟补拍，避免视频播放期间反复截图。
+                if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    dlog("页面", "[$eventTypeName] 微信内容变化不直接触发 OCR，等待页面切换")
+                    return
+                }
+                val structure = collectPageStructure(pkg, eventClassName)
+                val decision = PaymentPageGate.evaluate(pkg, structure)
+                dlog("页面门禁", "微信页面判定=${decision.label} ${structure.debugSummary()}")
+                if (!decision.allowOcr) return
+                val scheduled = scheduleOcrCapture(pkg, eventTypeName, "微信页面切换OCR")
+                if (scheduled) {
+                    scheduleWeChatOcrRetry(pkg)
+                    return
+                }
+                dlog("OCR", "微信截图 OCR 不可用，退回无障碍节点读取")
+            } else {
+                val scheduled = scheduleOcrCapture(pkg, eventTypeName, "直接OCR")
+                if (scheduled) return
+                dlog("OCR", "截图 OCR 不可用，退回无障碍节点读取")
+            }
         }
 
         val lines = collectTexts(pkg)
         if (lines.isEmpty()) {
-            // 支付宝部分版本/页面同样读不到无障碍节点，直接截屏 OCR 兜底。
-            if (pkg == ALIPAY_PACKAGE) {
-                if (scheduleOcrCapture(pkg, eventTypeName, "支付宝节点为空兜底OCR")) return
-                dlog("OCR", "支付宝截图 OCR 不可用，退回无障碍节点读取")
-            }
             if (attempt < retryDelaysMs.size) {
                 // 页面刚切换时窗口树可能还没就绪（微信容器常见），延迟重试几次
                 val delay = retryDelaysMs[attempt]
                 retryCounts[pkg] = attempt + 1
                 val retry = Runnable {
                     retryRunnables.remove(pkg)
-                    inspect(pkg, eventTypeName, attempt + 1)
+                    inspect(pkg, eventTypeName, attempt + 1, eventType, eventClassName)
                 }
                 retryRunnables[pkg] = retry
                 handler.postDelayed(retry, delay)
@@ -320,11 +454,12 @@ open class PaymentWatchService : AccessibilityService() {
                 )
             } else {
                 retryCounts.remove(pkg)
-                if (pkg == WECHAT_PACKAGE) {
+                if (PaymentRecognitionPolicy.ocrFallbackWhenNodesEmpty(pkg)) {
+                    val appName = if (pkg == WECHAT_PACKAGE) "微信" else "支付宝"
                     dlog(
                         "页面",
                         "[$pkg/$eventTypeName] 重试 ${retryDelaysMs.size} 次仍无文字节点" +
-                            "（微信 8.0.81+ 会在应用层清空无障碍节点），改用截图 OCR 识别"
+                            "（$appName 当前页面节点为空），改用截图 OCR 兜底识别"
                     )
                     scheduleOcrCapture(pkg, eventTypeName, "节点为空兜底OCR")
                 } else {
@@ -345,7 +480,13 @@ open class PaymentWatchService : AccessibilityService() {
             "[$pkg/$eventTypeName] 共 ${lines.size} 行: " +
                 lines.joinToString(" | ").take(MAX_DEBUG_TEXT)
         )
-        handleLines(pkg, eventTypeName, lines, "节点", allowOcrFallback = pkg == ALIPAY_PACKAGE)
+        handleLines(
+            pkg,
+            eventTypeName,
+            lines,
+            "节点",
+            allowOcrFallback = PaymentRecognitionPolicy.ocrFallbackOnNodeMiss(pkg),
+        )
     }
 
     /**
@@ -390,8 +531,20 @@ open class PaymentWatchService : AccessibilityService() {
         source: String,
         allowOcrFallback: Boolean = false,
     ) {
+        if (!isScreenInteractive()) {
+            dlog("跳过", "[$source/$eventTypeName] 屏幕未点亮或已锁屏，丢弃本次识别结果")
+            return
+        }
         PaymentRulesStore.maybeRefreshAsync(applicationContext)
         val rules = PaymentRulesStore.current(this)
+        if (pkg == WECHAT_PACKAGE && source == "OCR") {
+            val guard = PaymentOcrGuard.checkWechatOcr(lines)
+            if (!guard.allowed) {
+                dlog("页面门禁", "[$eventTypeName] 微信 OCR 已拦截：${guard.reason}")
+                return
+            }
+            dlog("页面门禁", "[$eventTypeName] ${guard.reason}")
+        }
         if (lines.size < 2) {
             dlog("结果", "[$source/$eventTypeName] 未命中成功页（文字行数不足 2 行）")
             maybeFallbackAlipayOcr(pkg, eventTypeName, lines, source, allowOcrFallback, rules)
@@ -439,7 +592,12 @@ open class PaymentWatchService : AccessibilityService() {
         sourceChannel: String,
         rules: PaymentRules,
         confirmedDuplicate: Boolean = false,
+        hasExistingRecord: Boolean = false,
     ) {
+        if (!isScreenInteractive()) {
+            dlog("跳过", "[$source/$eventTypeName] 屏幕未点亮或已锁屏，取消本次弹窗")
+            return
+        }
         dlog(
             "结果",
             "[$source/$eventTypeName] 命中成功页: ${candidate.appLabel} ¥${candidate.amount} " +
@@ -466,9 +624,10 @@ open class PaymentWatchService : AccessibilityService() {
                 val dateText = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
                     .format(java.util.Date(effectiveAtMs))
                 if (match.isToday) {
+                    PaymentWatchStore.markExistingRecordCooldown(this, candidate)
                     dlog(
                         "去重",
-                        "当天数据库已有相关记录（¥${candidate.amount} · $dateText ×${match.count} · ${match.matchReason}），静默跳过"
+                        "当天数据库已有相关记录（¥${candidate.amount} · $dateText ×${match.count} · ${match.matchReason}），90 秒内静默跳过"
                     )
                     return
                 }
@@ -559,6 +718,7 @@ open class PaymentWatchService : AccessibilityService() {
                 quickOverlay = null
                 quickOverlayPkg = null
                 quickOverlayCandidate = null
+                quickOverlayExistingRecord = false
                 PaymentPendingCache.clear(candidate.packageName)
                 dlog("操作", "已点「保存账单」：直接写入数据库，未跳转 App: $summary")
                 PaymentWatchStore.recordNativeSave(this, summary, candidate.appLabel, candidate.amount)
@@ -569,26 +729,38 @@ open class PaymentWatchService : AccessibilityService() {
                 }
             },
             onDismissed = {
+                val existingRecord = hasExistingRecord
                 quickOverlay = null
                 quickOverlayPkg = null
                 quickOverlayCandidate = null
+                quickOverlayExistingRecord = false
                 PaymentPendingCache.clear(candidate.packageName)
-                // 用户没有点保存：撤销展示登记，只保留 4 秒短冷却吞掉关闭面板引发的当次事件；
-                // 数据库里仍没有这笔记录时，下次重新显示页面必须再次弹窗。
+                // 用户没有点保存：撤销展示登记。数据库无记录时只保留 5 秒短冷却吞掉
+                // 关闭面板引发的当次事件，下次重新显示页面必须再次弹窗；
+                // 数据库已有记录时使用 90 秒冷却，避免反复确认同一笔已入账订单。
                 PaymentWatchStore.clearShown(this, candidate)
-                PaymentWatchStore.markDismissed(this, signature)
-                dlog("操作", "快记面板关闭但未保存，已清除展示去重记录；下次重新显示该页面会再次弹窗")
+                PaymentWatchStore.markDismissed(this, signature, existingRecord)
+                dlog(
+                    "操作",
+                    if (existingRecord) {
+                        "已有数据库记录，快记面板关闭后进入 90 秒冷却"
+                    } else {
+                        "快记面板关闭但未保存，已清除展示去重记录；下次重新显示该页面会再次弹窗"
+                    }
+                )
             },
         )
         quickOverlay = panel
         quickOverlayPkg = candidate.packageName
         quickOverlayCandidate = candidate
+        quickOverlayExistingRecord = hasExistingRecord
         try {
             panel.show()
         } catch (e: Exception) {
             quickOverlay = null
             quickOverlayPkg = null
             quickOverlayCandidate = null
+            quickOverlayExistingRecord = false
             LoggerPlugin.warning(TAG, "显示原地快记面板失败: ${e.message}")
             dlog("异常", "显示原地快记面板失败: ${e.javaClass.simpleName}: ${e.message}")
             try {
@@ -609,6 +781,10 @@ open class PaymentWatchService : AccessibilityService() {
         occurredAtMs: Long,
         match: ExistingTransactionMatch,
     ) {
+        if (!isScreenInteractive()) {
+            dlog("跳过", "[$source/$eventTypeName] 屏幕未点亮或已锁屏，取消重复记录确认窗")
+            return
+        }
         if (duplicateConfirmOverlay != null) return
         if (quickOverlay?.isShowing == true) return
         val overlay = PaymentDuplicateConfirmOverlay(
@@ -627,13 +803,18 @@ open class PaymentWatchService : AccessibilityService() {
                     sourceChannel = sourceChannel,
                     rules = rules,
                     confirmedDuplicate = true,
+                    hasExistingRecord = true,
                 )
             },
             onCancel = {
                 duplicateConfirmOverlay = null
-                dlog("操作", "用户取消：已有相同金额和日期的记录，本次不记录")
+                dlog("操作", "用户取消：已有相同金额和日期的记录，90 秒内不再重复确认")
                 PaymentWatchStore.clearShown(this, candidate)
-                PaymentWatchStore.markDismissed(this, PaymentWatchStore.signature(candidate))
+                PaymentWatchStore.markDismissed(
+                    this,
+                    PaymentWatchStore.signature(candidate),
+                    existingRecord = true,
+                )
             },
         )
         duplicateConfirmOverlay = overlay
@@ -646,6 +827,10 @@ open class PaymentWatchService : AccessibilityService() {
     // ---- 支付通知补充通道 ----
 
     private fun onNotificationCandidate(pkg: String, title: String, text: String) {
+        if (!isScreenInteractive()) {
+            dlog("通知", "[$pkg] 屏幕未点亮或已锁屏，暂不弹窗")
+            return
+        }
         if (quickOverlay?.isShowing == true) return
         PaymentRulesStore.maybeRefreshAsync(applicationContext)
         val rules = PaymentRulesStore.current(this)
@@ -664,25 +849,28 @@ open class PaymentWatchService : AccessibilityService() {
             "[$pkg] 通知解析命中: ¥${candidate.amount} 商户=${candidate.merchant ?: "-"} " +
                 "单号=${candidate.tradeNo ?: "-"} 标题=$title"
         )
-        // 当前就在对应支付 App 页面时，先让截图 OCR 跑一遍拿更完整的商户/优惠；
-        // OCR 没命中再回退到通知解析结果，避免同一笔先弹一个信息较少的通知面板。
+        // 当前就在对应支付 App 页面时，先按该 App 的识别优先级跑一遍页面识别：
+        // 微信直接 OCR，支付宝优先节点、节点未命中再 OCR；没命中再回退通知解析结果，
+        // 避免同一笔先弹一个信息较少的通知面板。
         val foreground = currentForegroundPackage()
         if (foreground == pkg) {
-            val scheduled = scheduleOcrCapture(pkg, "通知", "支付通知触发OCR")
-            if (scheduled) {
-                pendingNotificationFallback?.let { handler.removeCallbacks(it) }
-                val fallback = Runnable {
-                    pendingNotificationFallback = null
-                    if (quickOverlay?.isShowing == true) {
-                        dlog("通知", "OCR 或另一通道已接管本笔，取消通知兜底弹窗")
-                        return@Runnable
-                    }
-                    showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
+            inspect(pkg, "通知", 0)
+            pendingNotificationFallback?.let { handler.removeCallbacks(it) }
+            val fallback = Runnable {
+                pendingNotificationFallback = null
+                if (!isScreenInteractive()) {
+                    dlog("通知", "[$pkg] 屏幕未点亮或已锁屏，取消通知兜底弹窗")
+                    return@Runnable
                 }
-                pendingNotificationFallback = fallback
-                handler.postDelayed(fallback, 1800L)
-                return
+                if (quickOverlay?.isShowing == true) {
+                    dlog("通知", "页面识别或另一通道已接管本笔，取消通知兜底弹窗")
+                    return@Runnable
+                }
+                showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
             }
+            pendingNotificationFallback = fallback
+            handler.postDelayed(fallback, 1800L)
+            return
         }
         showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
     }
@@ -706,6 +894,10 @@ open class PaymentWatchService : AccessibilityService() {
         eventTypeName: String,
         reason: String,
     ): Boolean {
+        if (!isScreenInteractive()) {
+            dlog("OCR", "屏幕未点亮或已锁屏，跳过截图 OCR")
+            return true
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             dlog("OCR", "当前系统低于 Android 11，不支持无障碍 takeScreenshot，无法 OCR")
             return false
@@ -734,19 +926,33 @@ open class PaymentWatchService : AccessibilityService() {
         }
         ocrInFlight = true
         lastOcrStartedAt = now
+        val generation = ++ocrGeneration
         dlog("OCR", "[$reason] 等待 ${OCR_SETTLE_MS}ms 页面稳定后截屏")
 
         // 截图前临时隐藏调试日志窗，避免把日志文字识别进去
         val hadDebugOverlay = debugOverlay?.isShowing == true
-        if (hadDebugOverlay) debugOverlay?.dismiss()
+        if (hadDebugOverlay) {
+            debugOverlay?.dismiss()
+            ocrDebugOverlayHidden = true
+        }
 
-        val start = Runnable { startOcrCapture(pkg, eventTypeName, hadDebugOverlay) }
+        val start = Runnable {
+            pendingOcrStart = null
+            startOcrCapture(pkg, eventTypeName, hadDebugOverlay, generation)
+        }
+        pendingOcrStart = start
         handler.postDelayed(start, OCR_SETTLE_MS)
         return true
     }
 
     @TargetApi(Build.VERSION_CODES.R)
-    private fun startOcrCapture(pkg: String, eventTypeName: String, hadDebugOverlay: Boolean) {
+    private fun startOcrCapture(
+        pkg: String,
+        eventTypeName: String,
+        hadDebugOverlay: Boolean,
+        generation: Int,
+    ) {
+        if (generation != ocrGeneration) return
         if (!isScreenInteractive()) {
             ocrInFlight = false
             restoreDebugOverlay(hadDebugOverlay)
@@ -776,10 +982,21 @@ open class PaymentWatchService : AccessibilityService() {
                         } catch (e: Exception) {
                             dlog("OCR", "截图转位图失败: ${e.message}")
                         }
+                        if (generation != ocrGeneration) {
+                            bitmap?.recycle()
+                            return
+                        }
                         if (bitmap == null) {
                             ocrInFlight = false
                             restoreDebugOverlay(hadDebugOverlay)
                             dlog("OCR", "截图为空，放弃本次 OCR")
+                            return
+                        }
+                        if (!isScreenInteractive()) {
+                            bitmap.recycle()
+                            ocrInFlight = false
+                            restoreDebugOverlay(hadDebugOverlay)
+                            dlog("OCR", "截图完成时屏幕已熄灭/锁屏，丢弃本次 OCR")
                             return
                         }
                         dlog("OCR", "已截屏 ${bitmap.width}x${bitmap.height}，开始本地 OCR 识别…")
@@ -787,8 +1004,13 @@ open class PaymentWatchService : AccessibilityService() {
                         ocr.recognize(
                             bitmap,
                             onSuccess = { lines ->
+                                if (generation != ocrGeneration) return@recognize
                                 ocrInFlight = false
                                 restoreDebugOverlay(hadDebugOverlay)
+                                if (!isScreenInteractive()) {
+                                    dlog("OCR", "[$pkg/$eventTypeName] OCR 完成时屏幕已熄灭/锁屏，丢弃识别结果")
+                                    return@recognize
+                                }
                                 val cleaned = lines
                                     .map { cleanLine(it) }
                                     .filter { it.isNotEmpty() }
@@ -808,6 +1030,7 @@ open class PaymentWatchService : AccessibilityService() {
                                 }
                             },
                             onError = { message ->
+                                if (generation != ocrGeneration) return@recognize
                                 ocrInFlight = false
                                 restoreDebugOverlay(hadDebugOverlay)
                                 dlog("OCR", "[$pkg/$eventTypeName] $message")
@@ -816,6 +1039,7 @@ open class PaymentWatchService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
+                        if (generation != ocrGeneration) return
                         ocrInFlight = false
                         restoreDebugOverlay(hadDebugOverlay)
                         dlog(
@@ -826,10 +1050,165 @@ open class PaymentWatchService : AccessibilityService() {
                 },
             )
         } catch (e: Exception) {
+            if (generation != ocrGeneration) return
             ocrInFlight = false
             restoreDebugOverlay(hadDebugOverlay)
             dlog("OCR", "发起截图异常: ${e.message}")
         }
+    }
+
+    private fun scheduleWeChatOcrRetry(pkg: String) {
+        wechatOcrRetry?.let { handler.removeCallbacks(it) }
+        val token = ++wechatOcrRetryToken
+        val retry = Runnable {
+            wechatOcrRetry = null
+            if (token != wechatOcrRetryToken) return@Runnable
+            if (!isScreenInteractive() || quickOverlay?.isShowing == true) return@Runnable
+            if (currentForegroundPackage() != pkg) return@Runnable
+            val structure = collectPageStructure(pkg, null)
+            val decision = PaymentPageGate.evaluate(pkg, structure)
+            if (!decision.allowOcr) {
+                dlog("页面门禁", "微信补拍前页面已切换为 ${decision.label}，跳过")
+                return@Runnable
+            }
+            val scheduled = scheduleOcrCapture(pkg, "页面补拍", "微信页面稳定补拍OCR")
+            dlog(
+                "OCR",
+                if (scheduled) "微信页面稳定补拍已排队" else "微信页面补拍 OCR 不可用",
+            )
+        }
+        wechatOcrRetry = retry
+        handler.postDelayed(retry, WECHAT_OCR_RETRY_DELAY_MS)
+    }
+
+    /** 读取当前窗口的非文本结构（类名/viewId/控件类型），不收集文字，用于 OCR 前的页面来源门禁。 */
+    private fun collectPageStructure(
+        pkg: String,
+        eventClassName: String?,
+    ): PaymentPageStructure {
+        val roots = ArrayList<AccessibilityNodeInfo>()
+        try {
+            val active = rootInActiveWindow
+            if (active != null && active.packageName?.toString() == pkg) {
+                roots.add(active)
+            }
+        } catch (_: Exception) {
+        }
+        if (roots.isEmpty()) {
+            try {
+                val windowList = windows ?: emptyList()
+                for (w in windowList) {
+                    if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                    val r = w.root ?: continue
+                    if (r.packageName?.toString() == pkg) roots.add(r)
+                    if (roots.size >= 2) break
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val rootClass = try {
+            roots.firstOrNull()?.className?.toString()
+        } catch (_: Exception) {
+            null
+        }
+        if (roots.isEmpty()) {
+            return PaymentPageStructure(
+                packageName = pkg,
+                eventClassName = eventClassName,
+                rootClassName = rootClass,
+                nodeCount = 0,
+            )
+        }
+
+        val metrics = resources.displayMetrics
+        val screenWidth = metrics.widthPixels.coerceAtLeast(1)
+        val screenHeight = metrics.heightPixels.coerceAtLeast(1)
+        val screenArea = screenWidth.toLong() * screenHeight.toLong()
+
+        val classNames = LinkedHashSet<String>()
+        val viewIds = LinkedHashSet<String>()
+        var nodeCount = 0
+        var fullScreenMedia = false
+        var hasChatInput = false
+        var hasMediaControl = false
+
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        for (i in roots.indices.reversed()) stack.addLast(roots[i])
+        while (stack.isNotEmpty() && nodeCount < MAX_NODES) {
+            val node = stack.removeLast()
+            nodeCount++
+            val fullClass = try {
+                node.className?.toString()
+            } catch (_: Exception) {
+                null
+            }
+            val simpleClass = fullClass?.substringAfterLast('.').orEmpty().lowercase()
+            if (!fullClass.isNullOrBlank() && classNames.size < 80) classNames.add(fullClass)
+            val viewId = try {
+                node.viewIdResourceName
+            } catch (_: Exception) {
+                null
+            }
+            val idLower = viewId?.lowercase().orEmpty()
+            if (!viewId.isNullOrBlank() && viewIds.size < 120) viewIds.add(viewId)
+
+            if (simpleClass in MEDIA_CONTAINER_CLASSES) {
+                fullScreenMedia = true
+            } else if (simpleClass == "imageview") {
+                val rect = Rect()
+                try {
+                    node.getBoundsInScreen(rect)
+                } catch (_: Exception) {
+                }
+                val area = rect.width().toLong() * rect.height().toLong()
+                val widthRatio = rect.width().toFloat() / screenWidth
+                val heightRatio = rect.height().toFloat() / screenHeight
+                if (area >= (screenArea * 0.45).toLong() &&
+                    widthRatio >= 0.65f && heightRatio >= 0.35f
+                ) {
+                    fullScreenMedia = true
+                }
+            }
+            if (simpleClass.contains("seekbar") || idLower.contains("seekbar") ||
+                idLower.contains("video_progress") || idLower.contains("player_progress")
+            ) {
+                hasMediaControl = true
+            }
+            val editable = try {
+                node.isEditable
+            } catch (_: Exception) {
+                false
+            }
+            if (editable || simpleClass.contains("edittext")) {
+                hasChatInput = true
+            }
+
+            val childCount = try {
+                node.childCount
+            } catch (_: Exception) {
+                0
+            }
+            for (i in childCount - 1 downTo 0) {
+                val child = try {
+                    node.getChild(i)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                stack.addLast(child)
+            }
+        }
+
+        return PaymentPageStructure(
+            packageName = pkg,
+            eventClassName = eventClassName,
+            rootClassName = rootClass,
+            nodeCount = nodeCount,
+            classNames = classNames,
+            viewIds = viewIds,
+            fullScreenMedia = fullScreenMedia,
+            hasChatInput = hasChatInput,
+            hasMediaControl = hasMediaControl,
+        )
     }
 
     private fun createDebugOverlay(): PaymentDebugOverlay =
@@ -839,6 +1218,7 @@ open class PaymentWatchService : AccessibilityService() {
         }.also { debugOverlay = it }
 
     private fun restoreDebugOverlay(hadDebugOverlay: Boolean) {
+        if (hadDebugOverlay) ocrDebugOverlayHidden = false
         if (!hadDebugOverlay || debugOverlaySuppressed) return
         if (!PaymentWatchDebug.isEnabled(this)) return
         try {
@@ -987,18 +1367,42 @@ open class PaymentWatchService : AccessibilityService() {
     }
 
     private fun cleanup() {
+        unregisterScreenReceiver()
+        pendingOcrStart?.let { handler.removeCallbacks(it) }
+        pendingOcrStart = null
+        ocrGeneration++
+        duplicateConfirmOverlay?.dismiss()
+        duplicateConfirmOverlay = null
         pendingChecks.values.forEach { handler.removeCallbacks(it) }
         pendingChecks.clear()
         retryRunnables.values.forEach { handler.removeCallbacks(it) }
         retryRunnables.clear()
         retryCounts.clear()
+        wechatOcrRetry?.let { handler.removeCallbacks(it) }
+        wechatOcrRetry = null
+        wechatOcrRetryToken++
         handler.removeCallbacksAndMessages(null)
         val unsaved = quickOverlayCandidate
+        val wasExistingRecord = quickOverlayExistingRecord
         quickOverlay?.dismiss(notifyDismissed = false)
         quickOverlay = null
         quickOverlayPkg = null
         quickOverlayCandidate = null
-        if (unsaved != null) PaymentWatchStore.clearShown(this, unsaved)
+        quickOverlayExistingRecord = false
+        if (unsaved != null) {
+            PaymentWatchStore.clearShown(
+                this,
+                unsaved,
+                removeExistingDismissed = !wasExistingRecord,
+            )
+            if (wasExistingRecord) {
+                PaymentWatchStore.markDismissed(
+                    this,
+                    PaymentWatchStore.signature(unsaved),
+                    existingRecord = true,
+                )
+            }
+        }
         debugOverlay?.dismiss()
         debugOverlay = null
         ocrInFlight = false

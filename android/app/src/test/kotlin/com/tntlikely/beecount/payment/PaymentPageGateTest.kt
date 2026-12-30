@@ -1,0 +1,92 @@
+package com.tntlikely.beecount.payment
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class PaymentPageGateTest {
+    @Test
+    fun wechatFullScreenImageViewer_isBlocked() {
+        val decision = PaymentPageGate.evaluate(
+            PaymentRecognitionPolicy.WECHAT_PACKAGE,
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                nodeCount = 20,
+                fullScreenMedia = true,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.SKIP_MEDIA, decision)
+    }
+
+    @Test
+    fun wechatVideoSurfaceView_isBlocked() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                nodeCount = 10,
+                classNames = setOf("android.view.SurfaceView"),
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.SKIP_MEDIA, decision)
+    }
+
+    @Test
+    fun wechatChatInput_isBlocked() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                nodeCount = 15,
+                hasChatInput = true,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.SKIP_CHAT, decision)
+    }
+
+    @Test
+    fun wechatChattingActivityClass_isBlocked() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.ui.chatting.ChattingUI",
+                nodeCount = 0,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.SKIP_CHAT, decision)
+    }
+
+    @Test
+    fun wechatWalletPage_isAllowed() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.plugin.wallet.pay.ui.WalletPayResultUI",
+                nodeCount = 30,
+                viewIds = setOf("com.tencent.mm:id/wallet_pay_result"),
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
+    }
+
+    @Test
+    fun wechatUnknownPage_doesNotAutoOcrOrPopup() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                nodeCount = 0,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.CONTINUE_UNKNOWN, decision)
+        org.junit.Assert.assertFalse(decision.allowOcr)
+    }
+
+    @Test
+    fun alipayIsNotAffectedByWechatGate() {
+        val decision = PaymentPageGate.evaluate(
+            PaymentRecognitionPolicy.ALIPAY_PACKAGE,
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.ALIPAY_PACKAGE,
+                hasChatInput = true,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
+    }
+}

@@ -30,10 +30,18 @@ object PaymentWatchApps {
 
     private val byPackage: Map<String, WatchedApp> = ALL.associateBy { it.packageName }
 
+    /** 记账备注里展示的支付渠道名；设置页仍使用 App 名「微信」。 */
+    private val paymentChannelNames: Map<String, String> = mapOf(
+        "com.tencent.mm" to "微信支付",
+    )
+
     /** 全部支持包的默认集合；未自定义时监听这些 App。 */
     val defaultPackages: Set<String> = ALL.map { it.packageName }.toSet()
 
     val packageNames: Array<String> = ALL.map { it.packageName }.toTypedArray()
 
     fun find(packageName: String): WatchedApp? = byPackage[packageName]
+
+    fun paymentDisplayName(packageName: String, fallback: String): String =
+        paymentChannelNames[packageName] ?: fallback
 }

@@ -112,6 +112,11 @@ object PaymentPageAnalyzer {
         "交易方式", "订单信息", "当前状态", "支付时间", "转账时间", "支付奖励",
         "收单机构", "清算机构", "收款方服务", "账单服务", "交易详情", "主页"
     )
+    /** 支付机构/清算机构是资金通道，不是这笔消费的收款商户；OCR 常把它们识别成“收单机构”的值。 */
+    private val PAYMENT_INSTITUTION_BLACKLIST = listOf(
+        "财付通支付科技", "财付通", "支付宝（中国）网络技术", "支付宝(中国)网络技术",
+        "银联商务", "中国银联", "网联清算"
+    )
     private val EXTRA_MERCHANT_BAD_WORDS = listOf(
         "消费券", "代金券", "优惠券", "满减券", "红包", "神券", "立减金", "现金奖励", "福利", "抽奖"
     )
@@ -874,6 +879,19 @@ object PaymentPageAnalyzer {
                 if (isUiNoise(candidate) || candidate.contains(appLabel)) continue
                 return candidate
             }
+
+            // 微信账单详情也可能把交易对象放在金额正下方（如「-6.00 / 董生」）。
+            // 这里必须优先于后面的“收单机构=财付通支付科技有限公司”，否则带“公司”
+            // 的机构名会被商户打分逻辑误选。
+            val belowEnd = (amountIndex + 2).coerceAtMost(lines.lastIndex)
+            for (i in amountIndex + 1..belowEnd) {
+                val raw = lines.getOrNull(i) ?: continue
+                if (raw.any { it.isDigit() }) continue
+                if (rules.successMarkers.any { raw.contains(it) }) continue
+                val candidate = cleanMerchant(raw, rules) ?: continue
+                if (isUiNoise(candidate) || candidate.contains(appLabel)) continue
+                return candidate
+            }
         }
 
         // 4) 兜底：金额下方（再不行标记下方）的第一段可信文本，跳过带数字的奖励/能量等行；
@@ -949,6 +967,7 @@ object PaymentPageAnalyzer {
         if (v.length < 2 || v.length > 30) return null
         if (v in rules.merchantBlacklist) return null
         if (NON_MERCHANT_PREFIXES.any { v == it || v.startsWith("$it ") || v.startsWith("$it：") || v.startsWith("$it:") }) return null
+        if (PAYMENT_INSTITUTION_BLACKLIST.any { v.contains(it) }) return null
         if (v.any { it == '¥' || it == '￥' }) return null
         if (rules.merchantBadSubstrings.any { v.contains(it) }) return null
         if (EXTRA_MERCHANT_BAD_WORDS.any { v.contains(it) }) return null
