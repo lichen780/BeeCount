@@ -963,7 +963,7 @@ open class PaymentWatchService : AccessibilityService() {
                 "商户=${candidate.merchant ?: "-"} 标记=${candidate.matchedMarker} 来源=$source"
         )
 
-        val loadResult = PaymentQuickRecordStore.load(this)
+        val loadResult = PaymentQuickRecordStore.load(this, candidate)
         val data = loadResult.data
         if (data == null) {
             dlog(

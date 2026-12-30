@@ -153,8 +153,17 @@ class PaymentQuickRecordOverlay(
             kind = "income",
         )
     }
-    private var selectedExpenseCategoryId: Long? = autoExpenseCategory?.categoryId ?: data?.lastExpenseCategoryId
-    private var selectedIncomeCategoryId: Long? = autoIncomeCategory?.categoryId ?: data?.lastIncomeCategoryId
+    // 兜底顺序：自动分类 → 相同备注上次分类 → 相同商户上次分类 → 最近一笔分类
+    private val fallbackExpenseCategoryId: Long? =
+        data?.lastExpenseCategoryForNote
+            ?: data?.lastExpenseCategoryForMerchant
+            ?: data?.lastExpenseCategoryId
+    private val fallbackIncomeCategoryId: Long? =
+        data?.lastIncomeCategoryForNote
+            ?: data?.lastIncomeCategoryForMerchant
+            ?: data?.lastIncomeCategoryId
+    private var selectedExpenseCategoryId: Long? = autoExpenseCategory?.categoryId ?: fallbackExpenseCategoryId
+    private var selectedIncomeCategoryId: Long? = autoIncomeCategory?.categoryId ?: fallbackIncomeCategoryId
     private var selectedAccountId: Long? = data?.lastAccountId
     private var selectedLedgerId: Long = data?.selectedLedgerId ?: 0L
 
@@ -682,11 +691,8 @@ class PaymentQuickRecordOverlay(
         if (notifyDismissed) onDismissed()
     }
 
-    private fun initialNote(): String {
-        val merchant = candidate.merchant?.trim().orEmpty()
-        val channelName = PaymentWatchApps.paymentDisplayName(candidate.packageName, candidate.appLabel)
-        return if (merchant.isNotEmpty()) "$channelName · $merchant" else channelName
-    }
+    private fun initialNote(): String =
+        PaymentWatchApps.defaultNote(candidate.packageName, candidate.appLabel, candidate.merchant)
 
     private fun buildRow(badgeText: String, label: String, badgeBg: Int, content: View): View {
         val row = LinearLayout(context).apply {

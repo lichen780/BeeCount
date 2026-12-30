@@ -41,6 +41,11 @@ data class QuickRecordData(
     val selectedLedgerId: Long,
     val lastExpenseCategoryId: Long?,
     val lastIncomeCategoryId: Long?,
+    /** 与当前付款的默认备注或商户相同的上一笔记录所用分类（最高优先级兜底）。 */
+    val lastExpenseCategoryForNote: Long? = null,
+    val lastIncomeCategoryForNote: Long? = null,
+    val lastExpenseCategoryForMerchant: Long? = null,
+    val lastIncomeCategoryForMerchant: Long? = null,
     val lastAccountId: Long?,
 )
 
@@ -124,7 +129,7 @@ object PaymentQuickRecordStore {
      * 读取账本/分类/账户与默认选中项。数据库不存在或没有任何账本时返回 null
      * （调用方应退回“存草稿 + 打开 App”的旧流程）。
      */
-    fun load(context: Context): QuickRecordLoadResult {
+    fun load(context: Context, candidate: PaymentCandidate? = null): QuickRecordLoadResult {
         val file = dbFile(context)
         if (!file.isFile) {
             val message = "未找到数据库文件（已搜索 app_flutter、files、databases 及应用目录浅层）"
@@ -306,6 +311,18 @@ object PaymentQuickRecordStore {
                 "SELECT category_id FROM transactions WHERE type = 'income' " +
                     "AND category_id IS NOT NULL ORDER BY id DESC LIMIT 1",
             )?.takeIf { id -> categories.any { it.id == id && it.kind == "income" } }
+            val defaultNote = candidate?.let {
+                PaymentWatchApps.defaultNote(it.packageName, it.appLabel, it.merchant)
+            }
+            val merchant = candidate?.merchant?.trim().orEmpty()
+            val expenseForNote = lookupCategoryByNote(db, categories, selectedLedgerId, "expense", defaultNote)
+            val incomeForNote = lookupCategoryByNote(db, categories, selectedLedgerId, "income", defaultNote)
+            val expenseForMerchant = lookupCategoryByMerchant(
+                db, categories, selectedLedgerId, "expense", candidate?.packageName, merchant,
+            )
+            val incomeForMerchant = lookupCategoryByMerchant(
+                db, categories, selectedLedgerId, "income", candidate?.packageName, merchant,
+            )
             val lastAccountId = lastUsedId(
                 db,
                 "SELECT account_id FROM transactions WHERE account_id IS NOT NULL " +
@@ -320,6 +337,10 @@ object PaymentQuickRecordStore {
                     selectedLedgerId = selectedLedgerId,
                     lastExpenseCategoryId = lastExpenseCategoryId,
                     lastIncomeCategoryId = lastIncomeCategoryId,
+                    lastExpenseCategoryForNote = expenseForNote,
+                    lastIncomeCategoryForNote = incomeForNote,
+                    lastExpenseCategoryForMerchant = expenseForMerchant,
+                    lastIncomeCategoryForMerchant = incomeForMerchant,
                     lastAccountId = lastAccountId,
                 ),
                 dbPath = file.absolutePath,
@@ -806,6 +827,56 @@ object PaymentQuickRecordStore {
         }
         if (fromPrefs != null && ledgers.any { it.id == fromPrefs }) return fromPrefs
         return null
+    }
+
+    private fun lookupCategoryByNote(
+        db: SQLiteDatabase,
+        categories: List<QuickCategory>,
+        ledgerId: Long,
+        type: String,
+        note: String?,
+    ): Long? {
+        val key = note?.trim().orEmpty()
+        if (key.isEmpty()) return null
+        return try {
+            db.rawQuery(
+                "SELECT category_id FROM transactions WHERE type = ? AND ledger_id = ? " +
+                    "AND category_id IS NOT NULL AND TRIM(note) = ? ORDER BY id DESC LIMIT 1",
+                arrayOf(type, ledgerId.toString(), key),
+            ).use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            }?.takeIf { id -> categories.any { it.id == id && it.kind == type } }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun lookupCategoryByMerchant(
+        db: SQLiteDatabase,
+        categories: List<QuickCategory>,
+        ledgerId: Long,
+        type: String,
+        packageName: String?,
+        merchant: String?,
+    ): Long? {
+        val merchantKey = merchant?.trim().orEmpty()
+        val pkg = packageName?.trim().orEmpty()
+        if (merchantKey.isEmpty() || pkg.isEmpty()) return null
+        if (META_TABLE !in tableNames(db)) return null
+        return try {
+            db.rawQuery(
+                "SELECT t.category_id FROM $META_TABLE m " +
+                    "JOIN transactions t ON t.id = m.transaction_id " +
+                    "WHERE t.type = ? AND t.ledger_id = ? AND t.category_id IS NOT NULL " +
+                    "AND m.package_name = ? AND TRIM(m.merchant) = ? " +
+                    "ORDER BY t.id DESC LIMIT 1",
+                arrayOf(type, ledgerId.toString(), pkg, merchantKey),
+            ).use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            }?.takeIf { id -> categories.any { it.id == id && it.kind == type } }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun lastUsedId(db: SQLiteDatabase, sql: String): Long? {

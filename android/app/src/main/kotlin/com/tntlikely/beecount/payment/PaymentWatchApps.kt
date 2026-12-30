@@ -44,4 +44,11 @@ object PaymentWatchApps {
 
     fun paymentDisplayName(packageName: String, fallback: String): String =
         paymentChannelNames[packageName] ?: fallback
+
+    /** 快记面板的默认备注：「支付渠道 · 商户」，无商户时只有支付渠道。 */
+    fun defaultNote(packageName: String, appLabel: String, merchant: String?): String {
+        val name = merchant?.trim().orEmpty()
+        val channel = paymentDisplayName(packageName, appLabel)
+        return if (name.isNotEmpty()) "$channel · $name" else channel
+    }
 }
