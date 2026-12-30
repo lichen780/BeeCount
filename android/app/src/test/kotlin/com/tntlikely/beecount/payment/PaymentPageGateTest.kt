@@ -67,6 +67,19 @@ class PaymentPageGateTest {
     }
 
     @Test
+    fun wechatMiniProgramTradeDetail_isAllowedWithStrictGuard() {
+        val decision = PaymentPageGate.evaluateWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.plugin.appbrand.ui.AppBrandPluginUI",
+                nodeCount = 20,
+                classNames = setOf("android.webkit.WebView"),
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_WEBVIEW, decision)
+    }
+
+    @Test
     fun wechatWalletPage_isAllowed() {
         val decision = PaymentPageGate.evaluateWeChat(
             PaymentPageStructure(

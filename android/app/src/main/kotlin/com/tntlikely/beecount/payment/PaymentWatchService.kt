@@ -159,6 +159,8 @@ open class PaymentWatchService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val pendingChecks = HashMap<String, Runnable>()
+    private val pendingCheckWindowChanges = HashMap<String, Boolean>()
+    private val recentWindowEventClasses = HashMap<Int, Pair<String, Long>>()
     private var pendingNotificationFallback: Runnable? = null
     private var wechatOcrRetry: Runnable? = null
     private var wechatOcrRetryToken = 0
@@ -381,11 +383,20 @@ open class PaymentWatchService : AccessibilityService() {
 
         val eventClassName = event.className?.toString()
         logRawAccessibilityEvent(pkg, event, typeName, eventClassName)
+        val eventType = event.eventType
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !eventClassName.isNullOrBlank()) {
+            val now = System.currentTimeMillis()
+            recentWindowEventClasses[event.windowId] = eventClassName to now
+            val iterator = recentWindowEventClasses.entries.iterator()
+            while (iterator.hasNext()) {
+                if (now - iterator.next().value.second > 5000L) iterator.remove()
+            }
+        }
         // 新的窗口状态变化说明页面已切换/重新显示：清掉关闭面板的短冷却，
         // 只要数据库里还没有这笔记录，重新显示该页面就要再次弹窗。
         // 但关闭本 App 悬浮面板可能立刻触发微信同 Activity 焦点事件，
         // PaymentPageDismissTracker 会在短时间同类名事件下保留关闭状态。
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             PaymentWatchStore.clearDismissedForPackage(this, pkg)
             pageDismissTracker.onPageChanged(pkg, eventClassName)
             // 页面已切换：作废上一页的微信延迟补拍和“金额稳定”等待，
@@ -432,17 +443,63 @@ open class PaymentWatchService : AccessibilityService() {
             )
         }
 
+        // 已有待处理的窗口切换事件时，后续内容变化不要覆盖它：微信页面切换后常紧跟内容变化事件，
+        // 一旦被覆盖就会按“内容变化不触发 OCR”丢掉整个页面切换（如小程序交易详情页）。
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            pendingCheckWindowChanges[pkg] == true &&
+            pendingChecks.containsKey(pkg)
+        ) {
+            return
+        }
         // 成功页出现时内容变化事件会连续来很多次：按包名合并，最后一次事件后 350ms 再检查
         pendingChecks.remove(pkg)?.let { handler.removeCallbacks(it) }
         retryRunnables.remove(pkg)?.let { handler.removeCallbacks(it) }
         retryCounts[pkg] = 0
-        val eventType = event.eventType
+        val isWindowChange = eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        pendingCheckWindowChanges[pkg] = isWindowChange
         val runnable = Runnable {
             pendingChecks.remove(pkg)
-            inspect(pkg, typeName, 0, eventType, eventClassName)
+            pendingCheckWindowChanges.remove(pkg)
+            val resolvedClass = if (isWindowChange) {
+                resolveWindowEventClass(eventClassName)
+            } else {
+                eventClassName
+            }
+            inspect(pkg, typeName, 0, eventType, resolvedClass)
         }
         pendingChecks[pkg] = runnable
         handler.postDelayed(runnable, DEBOUNCE_MS)
+    }
+
+    /**
+     * 微信同一个包内窗口切换会连续来多个事件（如小程序 AppBrandPluginUI 后紧跟主界面 LauncherUI），
+     * 取真正页面窗口的事件类名；优先用当前活动窗口，其次用 2 秒内最近的非壳页面窗口事件类名。
+     */
+    private fun resolveWindowEventClass(fallback: String?): String? {
+        if (!isShellWindowClass(fallback)) return fallback
+        val now = System.currentTimeMillis()
+        val activeId = try {
+            windows?.firstOrNull { it.isActive }?.id
+        } catch (_: Exception) {
+            null
+        }
+        val activeClass = activeId?.let { recentWindowEventClasses[it] }
+            ?.takeIf { now - it.second <= 5000L }
+            ?.first
+        if (!isShellWindowClass(activeClass)) return activeClass
+        return recentWindowEventClasses.values
+            .asSequence()
+            .filter { now - it.second <= 2000L && !isShellWindowClass(it.first) }
+            .maxByOrNull { it.second }
+            ?.first
+            ?: activeClass
+            ?: fallback
+    }
+
+    private fun isShellWindowClass(className: String?): Boolean {
+        if (className.isNullOrBlank()) return true
+        val lower = className.lowercase()
+        return lower.endsWith("launcherui") || lower.contains(".ui.launcherui")
     }
 
     /**

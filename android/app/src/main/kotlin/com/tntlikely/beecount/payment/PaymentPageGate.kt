@@ -95,6 +95,8 @@ object PaymentPageGate {
     private val WEBVIEW_CLASS_HINTS = listOf(
         "mmwebview",
         "webviewui",
+        // 微信小程序页面（如小程序内的交易详情/付款详情），OCR 后按强账单字段严格校验
+        "appbrand",
     )
     private val PAY_HINTS = listOf(
         "wallet",
