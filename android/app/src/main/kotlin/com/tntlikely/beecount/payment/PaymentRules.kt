@@ -37,6 +37,25 @@ data class PaymentTimeCategoryRule(
     val aliases: List<String> = emptyList(),
 )
 
+/** 微信 OCR 文本守卫词表（云端配置，可在不发版的情况下增删）。 */
+data class PaymentOcrGuardRules(
+    val playerHints: List<String> = emptyList(),
+    val viewerHints: List<String> = emptyList(),
+    val chatHints: List<String> = emptyList(),
+    val payPageHints: List<String> = emptyList(),
+    val strongBillHints: List<String> = emptyList(),
+)
+
+/** 微信 OCR 前的页面来源门禁线索词（类名 / viewId 片段，云端配置）。 */
+data class PaymentPageGateRules(
+    val mediaClassHints: List<String> = emptyList(),
+    val mediaIdHints: List<String> = emptyList(),
+    val chatIdHints: List<String> = emptyList(),
+    val chatClassHints: List<String> = emptyList(),
+    val webViewClassHints: List<String> = emptyList(),
+    val payHints: List<String> = emptyList(),
+)
+
 data class PaymentRules(
     val version: Int,
     val successMarkers: List<String>,
@@ -54,6 +73,22 @@ data class PaymentRules(
     val tradeNoLabels: List<String>,
     val categoryRules: List<PaymentCategoryRule> = emptyList(),
     val timeCategoryRules: List<PaymentTimeCategoryRule> = emptyList(),
+    /** 实付类最高优先级标签（如 实付 / 实付款）：页面同时出现「支付金额 原价」和「实付 优惠后金额」时，优先取这里。 */
+    val primaryAmountLabels: Set<String> = emptySet(),
+    val balanceLabelWords: List<String> = emptyList(),
+    val balanceLabelExcludeWords: List<String> = emptyList(),
+    val entryCues: List<String> = emptyList(),
+    val internalTransferStrong: List<String> = emptyList(),
+    val internalTransferReceiptFields: List<String> = emptyList(),
+    val pageTimeLabels: List<String> = emptyList(),
+    val uiNoise: List<String> = emptyList(),
+    val listPageTitles: List<String> = emptyList(),
+    val productFieldLabels: List<String> = emptyList(),
+    val nonMerchantPrefixes: List<String> = emptyList(),
+    val paymentInstitutionBlacklist: List<String> = emptyList(),
+    val extraMerchantBadWords: List<String> = emptyList(),
+    val ocrGuard: PaymentOcrGuardRules = PaymentOcrGuardRules(),
+    val pageGate: PaymentPageGateRules = PaymentPageGateRules(),
 ) {
     val allAmountLabels: List<String>
         get() = (strongAmountLabels + otherAmountLabels).sortedByDescending { it.length }
@@ -80,6 +115,21 @@ data class PaymentRules(
             tradeNoLabels = emptyList(),
             categoryRules = emptyList(),
             timeCategoryRules = emptyList(),
+            primaryAmountLabels = emptySet(),
+            balanceLabelWords = emptyList(),
+            balanceLabelExcludeWords = emptyList(),
+            entryCues = emptyList(),
+            internalTransferStrong = emptyList(),
+            internalTransferReceiptFields = emptyList(),
+            pageTimeLabels = emptyList(),
+            uiNoise = emptyList(),
+            listPageTitles = emptyList(),
+            productFieldLabels = emptyList(),
+            nonMerchantPrefixes = emptyList(),
+            paymentInstitutionBlacklist = emptyList(),
+            extraMerchantBadWords = emptyList(),
+            ocrGuard = PaymentOcrGuardRules(),
+            pageGate = PaymentPageGateRules(),
         )
     }
 }

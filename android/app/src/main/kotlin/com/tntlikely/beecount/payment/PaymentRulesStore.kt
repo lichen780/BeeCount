@@ -48,6 +48,7 @@ object PaymentRulesStore {
             prefs(context).getString(KEY_RULES_JSON, null)
                 ?.takeIf { it.isNotBlank() }
                 ?.let { parseRules(JSONObject(it)) }
+                ?.takeIf { hasExtendedFields(it) }
         } catch (_: Throwable) {
             null
         }
@@ -55,6 +56,17 @@ object PaymentRulesStore {
         cachedRules = r
         return r
     }
+
+    /** 旧缓存（没有新版远程词表的规则）视为无效，触发重新拉取，避免升级后识别词表为空。 */
+    private fun hasExtendedFields(rules: PaymentRules): Boolean =
+        rules.version > 0 &&
+            rules.entryCues.isNotEmpty() &&
+            rules.uiNoise.isNotEmpty() &&
+            rules.pageTimeLabels.isNotEmpty() &&
+            rules.productFieldLabels.isNotEmpty() &&
+            rules.ocrGuard.payPageHints.isNotEmpty() &&
+            rules.pageGate.payHints.isNotEmpty() &&
+            rules.primaryAmountLabels.isNotEmpty()
 
     fun url(context: Context): String =
         prefs(context).getString(KEY_RULES_URL, null)?.trim().orEmpty()
@@ -105,7 +117,7 @@ object PaymentRulesStore {
         val now = System.currentTimeMillis()
         val p = prefs(appContext)
         val lastAttempt = p.getLong(KEY_FETCH_ATTEMPT_AT, 0L)
-        val hasCache = !p.getString(KEY_RULES_JSON, null).isNullOrBlank()
+        val hasCache = current(appContext).version > 0
         val interval = if (hasCache) REFRESH_INTERVAL_MS else INITIAL_RETRY_MS
         if (now - lastAttempt in 0 until interval) return
         if (!fetching.compareAndSet(false, true)) return
@@ -218,6 +230,36 @@ object PaymentRulesStore {
         val tradeNoLabels = stringList(obj.optJSONArray("tradeNoLabels")) ?: emptyList()
         val categoryRules = parseCategoryRules(obj.optJSONArray("categoryRules")) ?: emptyList()
         val timeCategoryRules = parseTimeCategoryRules(obj.optJSONArray("timeCategoryRules")) ?: emptyList()
+        val primaryAmountLabels = stringList(obj.optJSONArray("primaryAmountLabels"))?.toSet() ?: emptySet()
+        val balanceLabelWords = stringList(obj.optJSONArray("balanceLabelWords")) ?: emptyList()
+        val balanceLabelExcludeWords = stringList(obj.optJSONArray("balanceLabelExcludeWords")) ?: emptyList()
+        val entryCues = stringList(obj.optJSONArray("entryCues")) ?: emptyList()
+        val internalTransferStrong = stringList(obj.optJSONArray("internalTransferStrong")) ?: emptyList()
+        val internalTransferReceiptFields = stringList(obj.optJSONArray("internalTransferReceiptFields")) ?: emptyList()
+        val pageTimeLabels = stringList(obj.optJSONArray("pageTimeLabels")) ?: emptyList()
+        val uiNoise = stringList(obj.optJSONArray("uiNoise")) ?: emptyList()
+        val listPageTitles = stringList(obj.optJSONArray("listPageTitles")) ?: emptyList()
+        val productFieldLabels = stringList(obj.optJSONArray("productFieldLabels")) ?: emptyList()
+        val nonMerchantPrefixes = stringList(obj.optJSONArray("nonMerchantPrefixes")) ?: emptyList()
+        val paymentInstitutionBlacklist = stringList(obj.optJSONArray("paymentInstitutionBlacklist")) ?: emptyList()
+        val extraMerchantBadWords = stringList(obj.optJSONArray("extraMerchantBadWords")) ?: emptyList()
+        val guardObj = obj.optJSONObject("wechatOcrGuard")
+        val ocrGuard = PaymentOcrGuardRules(
+            playerHints = stringList(guardObj?.optJSONArray("playerHints")) ?: emptyList(),
+            viewerHints = stringList(guardObj?.optJSONArray("viewerHints")) ?: emptyList(),
+            chatHints = stringList(guardObj?.optJSONArray("chatHints")) ?: emptyList(),
+            payPageHints = stringList(guardObj?.optJSONArray("payPageHints")) ?: emptyList(),
+            strongBillHints = stringList(guardObj?.optJSONArray("strongBillHints")) ?: emptyList(),
+        )
+        val gateObj = obj.optJSONObject("wechatPageGate")
+        val pageGate = PaymentPageGateRules(
+            mediaClassHints = stringList(gateObj?.optJSONArray("mediaClassHints")) ?: emptyList(),
+            mediaIdHints = stringList(gateObj?.optJSONArray("mediaIdHints")) ?: emptyList(),
+            chatIdHints = stringList(gateObj?.optJSONArray("chatIdHints")) ?: emptyList(),
+            chatClassHints = stringList(gateObj?.optJSONArray("chatClassHints")) ?: emptyList(),
+            webViewClassHints = stringList(gateObj?.optJSONArray("webViewClassHints")) ?: emptyList(),
+            payHints = stringList(gateObj?.optJSONArray("payHints")) ?: emptyList(),
+        )
 
         return PaymentRules(
             version = version,
@@ -236,6 +278,21 @@ object PaymentRulesStore {
             tradeNoLabels = tradeNoLabels.distinctBy { it.lowercase() },
             categoryRules = categoryRules,
             timeCategoryRules = timeCategoryRules,
+            primaryAmountLabels = primaryAmountLabels,
+            balanceLabelWords = balanceLabelWords,
+            balanceLabelExcludeWords = balanceLabelExcludeWords,
+            entryCues = entryCues,
+            internalTransferStrong = internalTransferStrong,
+            internalTransferReceiptFields = internalTransferReceiptFields,
+            pageTimeLabels = pageTimeLabels,
+            uiNoise = uiNoise,
+            listPageTitles = listPageTitles,
+            productFieldLabels = productFieldLabels,
+            nonMerchantPrefixes = nonMerchantPrefixes,
+            paymentInstitutionBlacklist = paymentInstitutionBlacklist,
+            extraMerchantBadWords = extraMerchantBadWords,
+            ocrGuard = ocrGuard,
+            pageGate = pageGate,
         )
     }
 

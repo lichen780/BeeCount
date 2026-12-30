@@ -5,9 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaymentOcrGuardTest {
+    private val guard = PaymentTestRules.guardRules
+
+    private fun check(lines: List<String>, strictBillFields: Boolean = false) =
+        PaymentOcrGuard.checkWechatOcr(lines, strictBillFields, guard)
+
     @Test
     fun realWechatPaymentSuccessPage_passes() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("支付成功", "示例好友（**安）", "¥38.00", "完成")
         )
         assertTrue(result.allowed)
@@ -15,7 +20,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun realWechatBillDetail_passes() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf(
                 "示例商户", "-6.00", "当前状态 支付成功",
                 "收单机构 财付通支付科技有限公司",
@@ -28,7 +33,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun wechatWebViewBillDetail_passesStrictGuard() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf(
                 "示例商户", "-6.00", "当前状态 支付成功",
                 "收单机构 财付通支付科技有限公司",
@@ -45,7 +50,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun wechatWebViewPaymentScreenshotWithoutBillFields_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("支付成功", "高表", "¥6.00", "完成"),
             strictBillFields = true,
         )
@@ -55,7 +60,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun chatImageViewerWithPaymentScreenshot_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("查看原图", "支付成功", "示例好友", "¥38.00", "完成")
         )
         assertFalse(result.allowed)
@@ -63,7 +68,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun videoWithTimelineAndPaymentFrame_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("支付成功", "¥38.00", "完成", "00:12 / 00:30", "暂停")
         )
         assertFalse(result.allowed)
@@ -71,7 +76,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun chatInputPageWithPaymentScreenshot_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("支付成功", "¥38.00", "完成", "按住说话")
         )
         assertFalse(result.allowed)
@@ -79,7 +84,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun wechatChatPageWithPaymentScreenshot_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf(
                 "09:17", "155", "遇见", "23:09:43.680 [去重] 跳过弹窗:",
                 "90 秒内已弹过同一笔付款", "昨天 23:35", "android-apk.zip", "36.5 MB",
@@ -93,7 +98,7 @@ class PaymentOcrGuardTest {
 
     @Test
     fun paymentScreenshotWithoutPageChrome_isRejected() {
-        val result = PaymentOcrGuard.checkWechatOcr(
+        val result = check(
             listOf("支付成功", "¥38.00", "示例好友")
         )
         assertFalse(result.allowed)

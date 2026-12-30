@@ -18,10 +18,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 无障碍服务先 takeScreenshot()，再把位图交给这里识别文字；
  * 结果按屏幕位置（从上到下、从左到右）排序后交给 [PaymentPageAnalyzer] 复用同一套付款判定规则。
  *
- * 每次识别后释放 OCREngine（与 huayoupu-ledger 的内存策略一致），避免常驻无障碍服务保留模型工作区。
+ * OCR 引擎按单线程 worker 复用：连续识别不再每次重新加载模型，
+ * 空闲 [ENGINE_IDLE_RELEASE_MS] 后自动释放，避免常驻模型工作区。
  * 当前精简运行时 AAR 仅包含 arm64-v8a。
  */
 class PaymentScreenOcr(context: Context) {
+
+    companion object {
+        private const val ENGINE_IDLE_RELEASE_MS = 30_000L
+    }
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -29,6 +34,13 @@ class PaymentScreenOcr(context: Context) {
         Thread(runnable, "BeeCount-PPOCR").apply { isDaemon = true }
     }
     private val closed = AtomicBoolean(false)
+
+    /** 只在 worker 线程创建、使用和释放。 */
+    private var engine: OCREngine? = null
+
+    @Volatile
+    private var idleReleaseToken = 0
+    private var idleReleaseRunnable: Runnable? = null
 
     fun recognize(
         bitmap: Bitmap,
@@ -51,46 +63,41 @@ class PaymentScreenOcr(context: Context) {
             return
         }
 
+        // 取消上一次的空闲释放，并让旧的释放任务失效
+        idleReleaseToken++
+        idleReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        idleReleaseRunnable = null
+
         try {
             worker.execute {
-                var engine: OCREngine? = null
+                var cropped: Bitmap? = null
                 try {
                     if (!OpenCVUtils.init(appContext)) {
                         throw IllegalStateException("本地识别组件加载失败（OpenCV）")
                     }
-                    engine = OCREngine(
-                        appContext,
-                        PaddleOCRConfig(),
-                        EngineConfig(numThreads = 4),
-                        "models/v6/det/inference.onnx",
-                        "models/v6/rec/inference.onnx",
-                        "models/v6/rec/inference.yml",
-                    )
-                    val cropped = cropStatusBar(bitmap)
-                    try {
-                        val result = engine.run(cropped)
-                        val lines = ArrayList<String>()
-                        result.results.forEach { item ->
-                            val s = item.text
-                                .replace('\u00A0', ' ')
-                                .replace(Regex("""\s+"""), " ")
-                                .trim()
-                            if (s.isNotEmpty() && !isStatusBarNoise(s) && lines.lastOrNull() != s) lines.add(s)
+                    val ocrEngine = ensureEngine()
+                    cropped = cropStatusBar(bitmap)
+                    val result = ocrEngine.run(cropped)
+                    val lines = ArrayList<String>()
+                    result.results.forEach { item ->
+                        val s = item.text
+                            .replace('\u00A0', ' ')
+                            .replace(Regex("""\s+"""), " ")
+                            .trim()
+                        if (s.isNotEmpty() && !isStatusBarNoise(s) && lines.lastOrNull() != s) lines.add(s)
+                    }
+                    mainHandler.post {
+                        if (!closed.get()) {
+                            onSuccess(lines)
+                            scheduleIdleRelease()
                         }
-                        mainHandler.post {
-                            if (!closed.get()) onSuccess(lines)
-                        }
-                    } finally {
-                        if (cropped !== bitmap) recycle(cropped)
                     }
                 } catch (t: Throwable) {
+                    releaseEngineOnWorker()
                     val detail = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
                     postError(onError, "PP-OCRv6 Tiny 识别失败: $detail")
                 } finally {
-                    try {
-                        engine?.release()
-                    } catch (_: Throwable) {
-                    }
+                    cropped?.let { if (it !== bitmap) recycle(it) }
                     recycle(bitmap)
                 }
             }
@@ -98,6 +105,44 @@ class PaymentScreenOcr(context: Context) {
             recycle(bitmap)
             postError(onError, "OCR 任务提交失败: ${e.message}")
         }
+    }
+
+    /** 在 worker 线程懒加载引擎；已加载则直接复用。 */
+    private fun ensureEngine(): OCREngine {
+        engine?.let { return it }
+        return OCREngine(
+            appContext,
+            PaddleOCRConfig(),
+            EngineConfig(numThreads = 4),
+            "models/v6/det/inference.onnx",
+            "models/v6/rec/inference.onnx",
+            "models/v6/rec/inference.yml",
+        ).also { engine = it }
+    }
+
+    private fun scheduleIdleRelease() {
+        val token = idleReleaseToken
+        idleReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            try {
+                worker.execute {
+                    if (!closed.get() && token == idleReleaseToken) {
+                        releaseEngineOnWorker()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        idleReleaseRunnable = runnable
+        mainHandler.postDelayed(runnable, ENGINE_IDLE_RELEASE_MS)
+    }
+
+    private fun releaseEngineOnWorker() {
+        try {
+            engine?.release()
+        } catch (_: Throwable) {
+        }
+        engine = null
     }
 
     /**
@@ -143,9 +188,13 @@ class PaymentScreenOcr(context: Context) {
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        idleReleaseRunnable?.let { mainHandler.removeCallbacks(it) }
+        idleReleaseRunnable = null
         try {
+            worker.execute { releaseEngineOnWorker() }
             worker.shutdown()
         } catch (_: Exception) {
+            releaseEngineOnWorker()
         }
     }
 }

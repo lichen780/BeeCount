@@ -50,76 +50,21 @@ enum class PaymentPageGateDecision(
  * 未知页面默认不 OCR，以及 OCR 文本守卫对聊天/查看器关键词和账单字段的校验。
  */
 object PaymentPageGate {
-    private val MEDIA_CLASS_HINTS = listOf(
-        "photoview",
-        "subsamplingscaleimageview",
-        "subscaleview",
-        "surfaceview",
-        "textureview",
-        "videoview",
-        "playerview",
-        "exoplayer",
-        "videoplayer",
-        "imagebrowser",
-    )
-    private val MEDIA_ID_HINTS = listOf(
-        "photo_view",
-        "photoview",
-        "image_viewer",
-        "imageviewer",
-        "image_browser",
-        "video_player",
-        "videoplayer",
-        "video_view",
-        "surface_view",
-        "texture_view",
-        "seek_bar",
-        "seekbar",
-        "video_progress",
-        "player_progress",
-    )
-    private val CHAT_ID_HINTS = listOf(
-        "chat_input",
-        "input_edit",
-        "voice_input",
-        "chat_input_area",
-        "chatting",
-        "chat_footer",
-    )
-    private val CHAT_CLASS_HINTS = listOf(
-        "chatting",
-        "chatui",
-        "conversation",
-        "chatroom",
-    )
-    private val WEBVIEW_CLASS_HINTS = listOf(
-        "mmwebview",
-        "webviewui",
-        // 微信小程序页面（如小程序内的交易详情/付款详情），OCR 后按强账单字段严格校验
-        "appbrand",
-    )
-    private val PAY_HINTS = listOf(
-        "wallet",
-        "wxpaysdk",
-        "wxpay",
-        "wechatpay",
-        "payment",
-        "pay_",
-        "_pay",
-        "bill",
-        "receipt",
-        "trade",
-        "order",
-    )
-
-    fun evaluate(packageName: String, structure: PaymentPageStructure): PaymentPageGateDecision {
+    fun evaluate(
+        packageName: String,
+        structure: PaymentPageStructure,
+        rules: PaymentPageGateRules = PaymentPageGateRules(),
+    ): PaymentPageGateDecision {
         if (packageName != PaymentRecognitionPolicy.WECHAT_PACKAGE) {
             return PaymentPageGateDecision.ALLOW_PAYMENT
         }
-        return evaluateWeChat(structure)
+        return evaluateWeChat(structure, rules)
     }
 
-    fun evaluateWeChat(structure: PaymentPageStructure): PaymentPageGateDecision {
+    fun evaluateWeChat(
+        structure: PaymentPageStructure,
+        rules: PaymentPageGateRules = PaymentPageGateRules(),
+    ): PaymentPageGateDecision {
         val classes = buildList {
             addAll(structure.classNames)
             structure.rootClassName?.let(::add)
@@ -127,23 +72,23 @@ object PaymentPageGate {
         }.joinToString(" ").lowercase()
         val ids = structure.viewIds.joinToString(" ").lowercase()
 
-        val hasMediaClass = MEDIA_CLASS_HINTS.any { classes.contains(it) }
-        val hasMediaId = MEDIA_ID_HINTS.any { ids.contains(it) }
+        val hasMediaClass = rules.mediaClassHints.any { classes.contains(it) }
+        val hasMediaId = rules.mediaIdHints.any { ids.contains(it) }
         if (structure.fullScreenMedia || structure.hasMediaControl || hasMediaClass || hasMediaId) {
             return PaymentPageGateDecision.SKIP_MEDIA
         }
 
-        val hasChatId = CHAT_ID_HINTS.any { ids.contains(it) }
-        val hasChatClass = CHAT_CLASS_HINTS.any { classes.contains(it) }
+        val hasChatId = rules.chatIdHints.any { ids.contains(it) }
+        val hasChatClass = rules.chatClassHints.any { classes.contains(it) }
         if (structure.hasChatInput || hasChatId || hasChatClass) {
             return PaymentPageGateDecision.SKIP_CHAT
         }
 
-        if (PAY_HINTS.any { classes.contains(it) || ids.contains(it) }) {
+        if (rules.payHints.any { classes.contains(it) || ids.contains(it) }) {
             return PaymentPageGateDecision.ALLOW_PAYMENT
         }
         val eventClass = structure.eventClassName?.lowercase().orEmpty()
-        if (WEBVIEW_CLASS_HINTS.any { eventClass.contains(it) }) {
+        if (rules.webViewClassHints.any { eventClass.contains(it) }) {
             return PaymentPageGateDecision.ALLOW_WEBVIEW
         }
         return PaymentPageGateDecision.CONTINUE_UNKNOWN

@@ -57,7 +57,7 @@ class PaymentScreenshotRegressionTest {
         tradeNoLabels = listOf("交易单号", "商户单号", "订单编号", "订单号", "交易号", "支付订单号", "流水号"),
         categoryRules = emptyList(),
         timeCategoryRules = emptyList(),
-    )
+    ).withTestExtras()
 
     private fun analyze(pkg: String, lines: List<String>): PaymentCandidate? =
         PaymentPageAnalyzer.analyze(pkg, lines, rules)

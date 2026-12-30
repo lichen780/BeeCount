@@ -47,7 +47,7 @@ open class PaymentWatchService : AccessibilityService() {
 
     companion object {
         private const val TAG = "PaymentWatch"
-        private const val DEBOUNCE_MS = 350L
+        private const val DEBOUNCE_MS = 180L
 
         /**
          * 部分 App（如支付宝）成功页会先显示一个金额，0.5~1 秒后再刷新为优惠后的实付金额。
@@ -62,7 +62,7 @@ open class PaymentWatchService : AccessibilityService() {
         private const val WECHAT_PACKAGE = PaymentRecognitionPolicy.WECHAT_PACKAGE
         private const val ALIPAY_PACKAGE = PaymentRecognitionPolicy.ALIPAY_PACKAGE
         private const val OCR_MIN_INTERVAL_MS = 1500L
-        private const val OCR_SETTLE_MS = 450L
+        private const val OCR_SETTLE_MS = 250L
         private const val WECHAT_OCR_RETRY_DELAY_MS = 2000L
         private val MEDIA_CONTAINER_CLASSES = setOf(
             "photoview",
@@ -587,7 +587,7 @@ open class PaymentWatchService : AccessibilityService() {
                     return
                 }
                 val structure = collectPageStructure(pkg, eventClassName)
-                val decision = PaymentPageGate.evaluate(pkg, structure)
+                val decision = PaymentPageGate.evaluate(pkg, structure, PaymentRulesStore.current(this).pageGate)
                 dlog(
                     "微信核验",
                     "eventClass=$eventClassLabel | rootClass=${structure.rootClassName?.takeIf { it.isNotBlank() } ?: "(空)"} | " +
@@ -737,7 +737,7 @@ open class PaymentWatchService : AccessibilityService() {
         PaymentRulesStore.maybeRefreshAsync(applicationContext)
         val rules = PaymentRulesStore.current(this)
         if (pkg == WECHAT_PACKAGE && source == "OCR") {
-            val guard = PaymentOcrGuard.checkWechatOcr(lines, strictWechatBillFields)
+            val guard = PaymentOcrGuard.checkWechatOcr(lines, strictWechatBillFields, rules.ocrGuard)
             if (!guard.allowed) {
                 dlog("页面门禁", "[$eventTypeName] 微信 OCR 已拦截：${guard.reason}")
                 return
@@ -1387,7 +1387,7 @@ open class PaymentWatchService : AccessibilityService() {
             if (!isScreenInteractive() || quickOverlay?.isShowing == true) return@Runnable
             if (currentForegroundPackage() != pkg) return@Runnable
             val structure = collectPageStructure(pkg, eventClassName)
-            val decision = PaymentPageGate.evaluate(pkg, structure)
+            val decision = PaymentPageGate.evaluate(pkg, structure, PaymentRulesStore.current(this).pageGate)
             val eventClassLabel = eventClassName?.takeIf { it.isNotBlank() } ?: "(空)"
             dlog(
                 "微信核验",

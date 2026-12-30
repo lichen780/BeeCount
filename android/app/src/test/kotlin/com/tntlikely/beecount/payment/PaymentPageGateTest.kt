@@ -4,9 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PaymentPageGateTest {
+    private val gate = PaymentTestRules.gateRules
+
+    private fun eval(pkg: String, structure: PaymentPageStructure) =
+        PaymentPageGate.evaluate(pkg, structure, gate)
+
+    private fun evalWeChat(structure: PaymentPageStructure) =
+        PaymentPageGate.evaluateWeChat(structure, gate)
+
     @Test
     fun wechatFullScreenImageViewer_isBlocked() {
-        val decision = PaymentPageGate.evaluate(
+        val decision = eval(
             PaymentRecognitionPolicy.WECHAT_PACKAGE,
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
@@ -19,7 +27,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatVideoSurfaceView_isBlocked() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 nodeCount = 10,
@@ -31,7 +39,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatChatInput_isBlocked() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 nodeCount = 15,
@@ -43,7 +51,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatChattingActivityClass_isBlocked() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 eventClassName = "com.tencent.mm.ui.chatting.ChattingUI",
@@ -55,7 +63,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatWalletBillWebView_isAllowedWithStrictGuard() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 eventClassName = "com.tencent.mm.plugin.webview.ui.tools.MMWebViewUI",
@@ -68,7 +76,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatMiniProgramTradeDetail_isAllowedWithStrictGuard() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 eventClassName = "com.tencent.mm.plugin.appbrand.ui.AppBrandPluginUI",
@@ -81,7 +89,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatWalletPage_isAllowed() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 eventClassName = "com.tencent.mm.plugin.wallet.pay.ui.WalletPayResultUI",
@@ -95,7 +103,7 @@ class PaymentPageGateTest {
     @Test
     fun wechatEmptyNodesWithGenericFrameLayoutEvent_doesNotOcr() {
         // 真机日志：nodes=1 root=null classes=[-] ids=[-] event=android.widget.FrameLayout
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 eventClassName = "android.widget.FrameLayout",
@@ -109,7 +117,7 @@ class PaymentPageGateTest {
 
     @Test
     fun wechatUnknownPage_doesNotAutoOcrOrPopup() {
-        val decision = PaymentPageGate.evaluateWeChat(
+        val decision = evalWeChat(
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
                 nodeCount = 0,
@@ -121,7 +129,7 @@ class PaymentPageGateTest {
 
     @Test
     fun alipayIsNotAffectedByWechatGate() {
-        val decision = PaymentPageGate.evaluate(
+        val decision = eval(
             PaymentRecognitionPolicy.ALIPAY_PACKAGE,
             PaymentPageStructure(
                 packageName = PaymentRecognitionPolicy.ALIPAY_PACKAGE,

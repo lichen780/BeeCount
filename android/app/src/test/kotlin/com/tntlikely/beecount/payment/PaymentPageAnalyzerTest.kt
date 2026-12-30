@@ -27,7 +27,7 @@ class PaymentPageAnalyzerTest {
         tradeNoLabels = listOf("交易单号", "订单号", "交易号"),
         categoryRules = emptyList(),
         timeCategoryRules = emptyList(),
-    )
+    ).withTestExtras()
 
     @Test
     fun alipaySuccess_parsesPaidOriginalDiscountAndFiltersBank() {
@@ -61,6 +61,27 @@ class PaymentPageAnalyzerTest {
     @Test
     fun alipaySuccess_inlineDiscountLine_winsOverPreviousAmount() {
         val lines = listOf("支付成功", "¥1.9", "¥1.4 优惠0.5", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(1.4, c!!.amount, 0.001)
+        assertEquals(1.9, c.originalAmount!!, 0.001)
+        assertEquals(0.5, c.discountAmount!!, 0.001)
+    }
+
+    @Test
+    fun alipaySuccess_labeledPaidAndDiscountOnSameLine_winsOverOriginal() {
+        // 刷新后同一行变成「实付 ¥1.4 优惠 ¥0.5」，不能因为含「优惠」整行丢弃而仍取旧金额 ¥1.9。
+        val lines = listOf("支付成功", "¥1.9", "实付 ¥1.4 优惠 ¥0.5", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
+        assertNotNull(c)
+        assertEquals(1.4, c!!.amount, 0.001)
+        assertEquals(1.9, c.originalAmount!!, 0.001)
+        assertEquals(0.5, c.discountAmount!!, 0.001)
+    }
+
+    @Test
+    fun alipaySuccess_originalAndPaidAndDiscountOnSameLine() {
+        val lines = listOf("支付成功", "订单金额1.9 实付1.4 优惠0.5", "完成")
         val c = PaymentPageAnalyzer.analyze("com.eg.android.AlipayGphone", lines, rules)
         assertNotNull(c)
         assertEquals(1.4, c!!.amount, 0.001)
