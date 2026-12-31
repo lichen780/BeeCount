@@ -258,4 +258,33 @@ class PaymentPageAnalyzerTest {
         assertEquals("示例商户", c.merchant)
         assertEquals("4500000000202612290000000001", c.tradeNo)
     }
+
+    @Test
+    fun wechatBillDetail_genericProductLabel_isNotUsedAsMerchant() {
+        // 账单详情「商品 商品」是占位值，不能把标签「商品」当商户，应取后面的商户全称值。
+        val lines = listOf(
+            "-12.00", "当前状态", "支付成功", "支付时间", "2026年12月31日 00:05:09",
+            "商品", "商品", "商户全称", "示例商贸有限公司",
+            "收单机构", "财付通支付科技有限公司", "支付方式", "零钱",
+            "交易单号", "4500000000202612310000000001"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(12.00, c!!.amount, 0.001)
+        assertEquals("示例商贸有限公司", c.merchant)
+    }
+
+    @Test
+    fun wechatBillDetail_fieldLabelOnly_isNeverTreatedAsMerchant() {
+        // 商户值被截断/遮挡、OCR 只剩标签「商户全称」时，不能把标签当成商户名写进备注。
+        val lines = listOf(
+            "-12.00", "当前状态", "支付成功", "支付时间", "2026年12月31日 00:05:09",
+            "商品", "商品", "商户全称", "收单机构", "财付通支付科技有限公司"
+        )
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(12.00, c!!.amount, 0.001)
+        assertTrue(c.merchant != "商户全称")
+        assertTrue(c.merchant != "商品")
+    }
 }

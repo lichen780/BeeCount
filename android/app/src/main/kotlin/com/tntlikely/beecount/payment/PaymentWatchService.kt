@@ -63,6 +63,10 @@ open class PaymentWatchService : AccessibilityService() {
         private const val ALIPAY_PACKAGE = PaymentRecognitionPolicy.ALIPAY_PACKAGE
         private const val OCR_MIN_INTERVAL_MS = 1500L
         private const val OCR_SETTLE_MS = 250L
+        /** 通知触发时页面 OCR 还没结束（微信约 2 秒）就先等 OCR 补全商户，避免弹出只有「微信支付」的通知结果。 */
+        private const val NOTIFICATION_FALLBACK_DELAY_MS = 1800L
+        private const val NOTIFICATION_OCR_WAIT_MAX_MS = 5000L
+        private const val NOTIFICATION_OCR_POLL_MS = 250L
         private const val WECHAT_OCR_RETRY_DELAY_MS = 2000L
         private val MEDIA_CONTAINER_CLASSES = setOf(
             "photoview",
@@ -910,8 +914,8 @@ open class PaymentWatchService : AccessibilityService() {
                 dlog("去重", "跳过弹窗: $denyReason")
                 return
             }
-            // 数据库关联查重：优先按交易单号 / OCR 页面指纹 / 同应用同商户匹配；
-            // 同金额同日但交易单号或商户不同的记录，不算同一笔，仍会弹窗。
+            // 数据库关联查重优先级：交易单号/订单号 → 同应用+同时间+同金额 → 同应用同商户 → OCR 页面指纹（最低）；
+            // 同金额同日但上述条件都对不上的记录，不算同一笔，仍会弹窗。
             val effectiveAtMs = candidate.occurredAtMs ?: System.currentTimeMillis()
             val match = try {
                 PaymentQuickRecordStore.findRelatedTransaction(this, candidate, effectiveAtMs)
@@ -1166,20 +1170,42 @@ open class PaymentWatchService : AccessibilityService() {
         if (foreground == pkg) {
             inspect(pkg, "通知", 0)
             pendingNotificationFallback?.let { handler.removeCallbacks(it) }
-            val fallback = Runnable {
-                pendingNotificationFallback = null
-                if (!isScreenInteractive()) {
-                    dlog("通知", "[$pkg] 屏幕未点亮或已锁屏，取消通知兜底弹窗")
-                    return@Runnable
+            val fallbackStartedAt = System.currentTimeMillis()
+            // 页面 OCR 仍在进行（或 OCR 候选正在等金额稳定）时先不弹通知结果：
+            // 微信支付通知通常不带商户（例如页面显示「董生」但通知只有「微信支付」），
+            // 等 OCR 出结果后优先用信息更全的页面识别结果；OCR 未命中再回退通知解析。
+            val fallback = object : Runnable {
+                override fun run() {
+                    if (pendingNotificationFallback !== this) return
+                    if (!isScreenInteractive()) {
+                        pendingNotificationFallback = null
+                        dlog("通知", "[$pkg] 屏幕未点亮或已锁屏，取消通知兜底弹窗")
+                        return
+                    }
+                    if (quickOverlay?.isShowing == true) {
+                        pendingNotificationFallback = null
+                        dlog("通知", "页面识别或另一通道已接管本笔，取消通知兜底弹窗")
+                        return
+                    }
+                    val pageWorkPending = ocrInFlight || pendingOcrStart != null ||
+                        pendingCandidateShows.containsKey(pkg)
+                    if (pageWorkPending &&
+                        System.currentTimeMillis() - fallbackStartedAt < NOTIFICATION_OCR_WAIT_MAX_MS
+                    ) {
+                        handler.postDelayed(this, NOTIFICATION_OCR_POLL_MS)
+                        return
+                    }
+                    pendingNotificationFallback = null
+                    if (pageWorkPending) {
+                        dlog("通知", "等待页面 OCR 超过 ${NOTIFICATION_OCR_WAIT_MAX_MS}ms，先用通知结果弹窗")
+                    } else {
+                        dlog("通知", "页面 OCR 未命中，回退通知解析结果弹窗")
+                    }
+                    showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
                 }
-                if (quickOverlay?.isShowing == true) {
-                    dlog("通知", "页面识别或另一通道已接管本笔，取消通知兜底弹窗")
-                    return@Runnable
-                }
-                showCandidate(pkg, "通知", candidate, "通知", "通知", rules)
             }
             pendingNotificationFallback = fallback
-            handler.postDelayed(fallback, 1800L)
+            handler.postDelayed(fallback, NOTIFICATION_FALLBACK_DELAY_MS)
             return
         }
         showCandidate(pkg, "通知", candidate, "通知", "通知", rules)

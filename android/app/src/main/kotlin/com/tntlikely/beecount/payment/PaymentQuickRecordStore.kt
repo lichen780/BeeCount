@@ -7,6 +7,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 
 /** 底部快记面板里可选的账本。 */
 data class QuickLedger(val id: Long, val name: String, val currency: String)
@@ -79,6 +80,8 @@ object PaymentQuickRecordStore {
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val KEY_CURRENT_LEDGER = "flutter.current_ledger_id"
     private const val BUSY_TIMEOUT_MS = 5000
+    /** 「同应用 + 同时间 + 同金额」判定时允许的时间误差（秒）。 */
+    private const val SAME_TIME_TOLERANCE_SEC = 60L
     private const val META_TABLE = "payment_capture_meta"
 
     /**
@@ -464,9 +467,9 @@ object PaymentQuickRecordStore {
 
     /**
      * 查询数据库里是否已有与当前支付页相关的支出记录。
-     * 优先级：交易单号（持久化在 payment_capture_meta）→ OCR 页面指纹 → 同应用同商户同金额日期；
-     * 旧版本/手动记录没有元数据时，退回归一化备注中的商户匹配。
-     * 只是金额和日期碰巧相同、但交易单号/商户/页面指纹不同的记录，不算同一笔，仍会弹窗。
+     * 判定优先级：① 交易单号/订单号一致 → ② 同应用 + 同时间 + 同金额 → ③ OCR 页面指纹
+     * → ④ 同应用同商户同金额日期；旧版本/手动记录没有元数据时，退回归一化备注中的商户匹配。
+     * 只是金额和日期碰巧相同、但交易单号/时间/商户/页面指纹都对不上的记录，不算同一笔，仍会弹窗。
      */
     fun findRelatedTransaction(
         context: Context,
@@ -507,6 +510,7 @@ object PaymentQuickRecordStore {
             val packageName = candidate.packageName.trim()
             val currentPage = PaymentWatchStore.pageFingerprint(candidate)
             val currentMerchant = candidate.merchant?.trim().orEmpty()
+            val targetAtSec = atMs / 1000L
 
             // 1) 交易单号完全一致：最强证据，不受日期/金额是否被用户改过影响。
             if (hasMeta && tradeNo.isNotEmpty()) {
@@ -537,7 +541,8 @@ object PaymentQuickRecordStore {
                 }
             }
 
-            // 2) 同金额同日期范围内，结合持久化的支付元数据判断是不是同一笔。
+            // 2) 同金额同日期范围内，结合持久化的支付元数据判断是不是同一笔：
+            //    交易单号 → 同应用同时间同金额 → 同商户 → OCR 页面指纹（最低）。
             val selectMeta = if (hasMeta) {
                 ", CASE WHEN m.transaction_id IS NULL THEN 0 ELSE 1 END, " +
                     "m.package_name, m.trade_no, m.merchant, m.page_hash"
@@ -578,16 +583,23 @@ object PaymentQuickRecordStore {
                             continue
                         }
                         matched = when {
+                            // ① 交易单号/订单号一致：最强证据。
                             tradeNo.isNotEmpty() && rowTradeNo == tradeNo -> "相同交易单号"
-                            currentPage.isNotEmpty() && rowPage == currentPage -> "相同 OCR 页面指纹"
+                            // ② 同应用 + 同时间 + 同金额（上一步已保证 rowPkg == packageName）。
+                            abs(rowAt - targetAtSec) <= SAME_TIME_TOLERANCE_SEC ->
+                                "相同应用、时间与金额"
+                            // ③ 同应用同商户同金额日期兜底。
                             merchantMatch(rowMerchant, currentMerchant) -> "相同应用、商户与金额日期"
                             currentMerchant.isBlank() && rowMerchant.isBlank() -> "相同应用与金额日期"
+                            // ④ OCR 页面指纹置信度最低，放在最后兜底。
+                            currentPage.isNotEmpty() && rowPage == currentPage -> "相同 OCR 页面指纹"
                             else -> null
                         }
                     } else {
-                        // 旧版本记录或手动记账没有支付指纹：按备注里的商户做保守匹配。
+                        // 旧版本记录或手动记账没有支付元数据：先看同时间同金额，再按备注里的商户保守匹配。
                         val note = rowNote?.trim().orEmpty()
                         matched = when {
+                            abs(rowAt - targetAtSec) <= SAME_TIME_TOLERANCE_SEC -> "相同时间与金额"
                             currentMerchant.isBlank() -> "相同金额和日期"
                             noteContainsMerchant(note, currentMerchant) -> "备注商户与金额日期匹配"
                             else -> null

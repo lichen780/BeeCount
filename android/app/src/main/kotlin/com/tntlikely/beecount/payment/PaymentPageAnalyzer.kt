@@ -870,9 +870,11 @@ object PaymentPageAnalyzer {
                 if (next.isEmpty()) continue
                 val core = next.trimEnd('：', ':')
                 val isFieldLabel = core in rules.merchantLabels || core in rules.merchantBlacklist ||
-                    rules.nonMerchantPrefixes.any { core == it }
+                    core in rules.productFieldLabels || rules.nonMerchantPrefixes.any { core == it }
+                // 字段标签本身（如「商户全称」「收单机构」）不能当商户值，先跳过再找后面的真实值。
+                if (isFieldLabel) continue
                 cleanMerchant(next, rules)?.let { return it }
-                if (!isFieldLabel) break
+                break
             }
         }
         // 3) 「向XX付款 / 向XX转账」「转账给XX」（按行匹配，避免把下一行按钮文案拼进来）
@@ -988,6 +990,8 @@ object PaymentPageAnalyzer {
         var v = raw?.trim()?.trim('：', ':', '，', ',', '。', '.', ' ', '|', '\n') ?: return null
         v = v.replace(WHITESPACE, " ")
         if (v.length < 2 || v.length > 30) return null
+        // 字段标签本身（从远程规则的词表读取）不是商户名，避免 OCR 只截到标签时把「商户全称」当商户。
+        if (v in rules.merchantLabels || v in rules.productFieldLabels) return null
         if (v in rules.merchantBlacklist) return null
         if (rules.nonMerchantPrefixes.any { v == it || v.startsWith("$it ") || v.startsWith("$it：") || v.startsWith("$it:") }) return null
         if (rules.paymentInstitutionBlacklist.any { v.contains(it) }) return null
