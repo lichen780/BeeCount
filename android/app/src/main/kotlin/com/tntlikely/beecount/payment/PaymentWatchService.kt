@@ -575,8 +575,15 @@ open class PaymentWatchService : AccessibilityService() {
             dlog("跳过", "[$pkg/$eventTypeName] 屏幕未点亮或已锁屏，不做识别")
             return
         }
-        // 快记面板还开着时不重复识别/截图（否则 OCR 会把面板自身的文字也截进去）
-        if (quickOverlay?.isShowing == true) return
+        // 快记面板还开着时不重复弹窗/截图（否则 OCR 会把面板自身的文字也截进去）；
+        // 但节点识别类 App（如支付宝）页面会先出原金额、再异步刷新优惠后的实付金额，
+        // 面板已显示时继续读取节点，金额/优惠更新后在原面板上自动刷新，避免先记 1.9 再关掉重弹 1.4。
+        if (quickOverlay?.isShowing == true) {
+            if (quickOverlayPkg == pkg && !PaymentRecognitionPolicy.ocrFirst(pkg)) {
+                refreshShownOverlayFromNodes(pkg, eventClassName)
+            }
+            return
+        }
         lastEventClassNameByPkg[pkg] = eventClassName
 
         // 微信 8.0.81+ 会清空无障碍节点，只能直接截图 OCR；
@@ -873,6 +880,64 @@ open class PaymentWatchService : AccessibilityService() {
         handler.postDelayed(runnable, CANDIDATE_SETTLE_MS)
     }
 
+    /**
+     * 快记面板已显示时，若节点页面（如支付宝成功页）随后异步刷新出优惠后金额，
+     * 直接在原面板上替换为更完整的识别结果，避免用户看到旧金额 1.9 还要关掉重弹 1.4。
+     */
+    private fun refreshShownOverlayFromNodes(pkg: String, eventClassName: String?) {
+        try {
+            val rules = PaymentRulesStore.current(this)
+            val lines = collectTexts(pkg, eventClassName).texts
+            if (lines.size < 2) return
+            val updated = PaymentPageAnalyzer.analyze(pkg, lines, rules, PaymentPendingCache.get(pkg)) ?: return
+            val shown = quickOverlayCandidate ?: return
+            if (!isBetterRefreshCandidate(shown, updated)) return
+            // 用户已经手动改过金额时，不能被页面刷新覆盖。
+            if (quickOverlay?.isAmountManuallyChanged == true) {
+                dlog("结果", "[内容变化] 用户已手动修改金额，忽略页面刷新: ¥${updated.amount}")
+                return
+            }
+            val existing = quickOverlayExistingRecord
+            dlog(
+                "结果",
+                "[内容变化] 现场面板金额/优惠已更新: ¥${shown.amount} -> ¥${updated.amount} " +
+                    "原价=${updated.originalAmount ?: "-"} 优惠=${updated.discountAmount ?: "-"}，自动刷新面板",
+            )
+            showCandidate(
+                pkg = pkg,
+                eventTypeName = "内容变化",
+                candidate = updated,
+                source = "节点",
+                sourceChannel = "识屏",
+                rules = rules,
+                hasExistingRecord = existing,
+                skipDedup = true,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 判断页面刷新后的候选是否比当前面板更完整（例如新出现优惠/实付金额，或补全了商户/单号）。 */
+    private fun isBetterRefreshCandidate(shown: PaymentCandidate, updated: PaymentCandidate): Boolean {
+        val shownHasDiscount = shown.discountAmount != null && shown.discountAmount!! > 0
+        val updatedHasDiscount = updated.discountAmount != null && updated.discountAmount!! > 0
+        val shownHasOriginal = shown.originalAmount != null
+        val updatedHasOriginal = updated.originalAmount != null
+        // 1) 优惠后金额出现且与当前不同：核心场景，如 1.9 -> 实付 1.4 / 优惠 0.5。
+        if ((updatedHasDiscount || updatedHasOriginal) &&
+            Math.abs(updated.amount - shown.amount) > 0.005
+        ) return true
+        // 2) 金额不变但原来没有优惠信息，现在补全了优惠/原价。
+        if (!shownHasDiscount && (updatedHasDiscount || updatedHasOriginal)) return true
+        // 3) 金额相同但补全了商户、交易单号等用于备注和查重的信息。
+        if (Math.abs(updated.amount - shown.amount) <= 0.005) {
+            val merchantImproved = shown.merchant.isNullOrBlank() && !updated.merchant.isNullOrBlank()
+            val tradeNoImproved = shown.tradeNo.isNullOrBlank() && !updated.tradeNo.isNullOrBlank()
+            if (merchantImproved || tradeNoImproved) return true
+        }
+        return false
+    }
+
     /** 去重通过后弹出原地快记面板；识屏与通知两个通道共用。 */
     private fun showCandidate(
         pkg: String,
@@ -883,6 +948,7 @@ open class PaymentWatchService : AccessibilityService() {
         rules: PaymentRules,
         confirmedDuplicate: Boolean = false,
         hasExistingRecord: Boolean = false,
+        skipDedup: Boolean = false,
     ) {
         if (!isScreenInteractive()) {
             dlog("跳过", "[$source/$eventTypeName] 屏幕未点亮或已锁屏，取消本次弹窗")
@@ -908,7 +974,9 @@ open class PaymentWatchService : AccessibilityService() {
                 "优惠=${candidate.discountAmount ?: "-"} 通道=$sourceChannel"
         )
 
-        if (!confirmedDuplicate) {
+        if (skipDedup) {
+            // 已在当前页面弹过面板，只是页面金额/优惠刷新后原地重建面板：不重复查重、不重复登记冷却。
+        } else if (!confirmedDuplicate) {
             val denyReason = PaymentWatchStore.checkDeny(this, candidate, sourceChannel)
             if (denyReason != null) {
                 dlog("去重", "跳过弹窗: $denyReason")

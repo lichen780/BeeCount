@@ -175,6 +175,14 @@ class PaymentQuickRecordOverlay(
     val isShowing: Boolean
         get() = rootView != null
 
+    /** 用户是否已经手动改过面板金额；改过就不再被页面后续刷新覆盖。 */
+    val isAmountManuallyChanged: Boolean
+        get() {
+            val current = amountEdit?.text?.toString()?.trim()?.replace(",", "")?.toDoubleOrNull()
+                ?: return false
+            return kotlin.math.abs(current - candidate.amount) > 0.005
+        }
+
     fun show() {
         if (rootView != null) return
 

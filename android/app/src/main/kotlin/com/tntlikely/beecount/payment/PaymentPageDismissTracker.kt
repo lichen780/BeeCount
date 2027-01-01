@@ -83,9 +83,16 @@ class PaymentPageDismissTracker {
     }
 
     companion object {
-        /** 同一笔付款的稳定特征：优先交易单号；没有单号时用金额 + 商户 + 日期。 */
+        /**
+         * 同一笔付款的稳定特征：优先交易单号；没有单号时用金额 + 商户 + 日期。
+         * 金额取优惠/原价前的口径（有更大的原价时用原价），这样页面从「¥1.9」刷新为
+         * 「实付 ¥1.4 优惠 ¥0.5」后仍视为同一笔，用户叉掉后不会再次弹出。
+         */
         fun keyFor(candidate: PaymentCandidate): String {
-            val amount = String.format(Locale.US, "%.2f", candidate.amount)
+            val canonicalAmount = candidate.originalAmount
+                ?.takeIf { it > candidate.amount + 0.005 }
+                ?: candidate.amount
+            val amount = String.format(Locale.US, "%.2f", canonicalAmount)
             val tradeNo = candidate.tradeNo?.trim().orEmpty()
             if (tradeNo.isNotEmpty()) {
                 return "${candidate.packageName}|$amount|$tradeNo"

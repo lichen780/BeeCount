@@ -1,5 +1,6 @@
 package com.tntlikely.beecount.payment
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,5 +94,32 @@ class PaymentPageDismissTrackerTest {
         val c = PaymentPageDismissTracker.keyFor(candidate(39.0, null, "示例好友"))
         assertTrue(a == b)
         assertFalse(a == c)
+    }
+
+    @Test
+    fun discountRefreshAfterDismiss_isSamePaymentAndDoesNotPopAgain() {
+        val tracker = PaymentPageDismissTracker()
+        val pkg = "com.eg.android.AlipayGphone"
+        val before = PaymentCandidate(
+            packageName = pkg,
+            appLabel = "支付宝",
+            amount = 1.9,
+            merchant = "示例商户",
+            tradeNo = null,
+            matchedMarker = "支付成功",
+            rawText = "支付成功 ¥1.9",
+        )
+        val after = before.copy(
+            amount = 1.4,
+            originalAmount = 1.9,
+            discountAmount = 0.5,
+            rawText = "实付 ¥1.4 优惠 ¥0.5",
+        )
+        val keyBefore = PaymentPageDismissTracker.keyFor(before)
+        val keyAfter = PaymentPageDismissTracker.keyFor(after)
+        assertEquals(keyBefore, keyAfter)
+        tracker.onPageChanged(pkg, "AlipayPayResultActivity", 1_000L)
+        tracker.markDismissed(pkg, keyBefore, "AlipayPayResultActivity", 2_000L)
+        assertTrue(tracker.isDismissedOnCurrentPage(pkg, keyAfter))
     }
 }
