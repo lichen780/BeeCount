@@ -49,6 +49,12 @@ object PaymentTestRules {
         "消费券", "代金券", "优惠券", "满减券", "红包", "神券", "立减金", "现金奖励", "福利", "抽奖"
     )
 
+    val transferConfirm = PaymentTransferConfirmRules(
+        prefixWords = listOf("等待", "待"),
+        actionWords = listOf("确认收款", "确认收钱", "收款"),
+        ignoreNames = listOf("对方", "好友", "朋友"),
+    )
+
     val guardRules = PaymentOcrGuardRules(
         playerHints = listOf("播放", "暂停", "全屏", "退出全屏", "静音", "倍速", "清晰度", "下载视频", "保存视频", "转发视频"),
         viewerHints = listOf("查看原图", "保存图片", "图片已保存", "转发给朋友", "发送给朋友", "撤回", "下载原图", "查看大图"),
@@ -77,7 +83,7 @@ object PaymentTestRules {
         chatIdHints = listOf("chat_input", "input_edit", "voice_input", "chat_input_area", "chatting", "chat_footer"),
         chatClassHints = listOf("chatting", "chatui", "conversation", "chatroom"),
         webViewClassHints = listOf("mmwebview", "webviewui", "appbrand"),
-        payHints = listOf("wallet", "wxpaysdk", "wxpay", "wechatpay", "payment", "pay_", "_pay", "bill", "receipt", "trade", "order"),
+        payHints = listOf("wallet", "wxpaysdk", "wxpay", "wechatpay", "payment", "pay_", "_pay", "bill", "receipt", "trade", "order", "remittance", "transfer"),
     )
 }
 
@@ -98,4 +104,5 @@ fun PaymentRules.withTestExtras(): PaymentRules = copy(
     extraMerchantBadWords = PaymentTestRules.extraMerchantBadWords,
     ocrGuard = PaymentTestRules.guardRules,
     pageGate = PaymentTestRules.gateRules,
+    transferConfirm = PaymentTestRules.transferConfirm,
 )

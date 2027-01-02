@@ -112,6 +112,15 @@ object PaymentPageAnalyzer {
 
     private val MERCHANT_TO_PATTERN = Regex("""向(.{1,20}?)(?:付款|转账|支付)""")
     private val MERCHANT_TRANSFER_PATTERN = Regex("""(?:转账给|付款给|转账\s*[-－—]?\s*给|付款\s*[-－—]?\s*给)(.{1,20})""")
+    /** 从远程 JSON 的 transferConfirm 词表构造「待[昵称]确认收款」句式。 */
+    private fun pendingConfirmMerchantRegex(rules: PaymentRules): Regex? {
+        val prefixes = rules.transferConfirm.prefixWords.filter { it.isNotBlank() }.sortedByDescending { it.length }
+        val actions = rules.transferConfirm.actionWords.filter { it.isNotBlank() }.sortedByDescending { it.length }
+        if (prefixes.isEmpty() || actions.isEmpty()) return null
+        val prefixAlt = prefixes.joinToString("|") { Regex.escape(it) }
+        val actionAlt = actions.joinToString("|") { Regex.escape(it) }
+        return Regex("""^(?:$prefixAlt)\s*(.{1,20}?)\s*(?:$actionAlt)$""")
+    }
     private val MERCHANT_PRICE_SUFFIX = Regex("""^(.{2,40}?)\s*[¥￥]\s*[0-9]""")
     private val TRADE_NO_VALUE = Regex("""^[0-9A-Za-z_-]{8,40}$""")
 
@@ -839,6 +848,19 @@ object PaymentPageAnalyzer {
     ): String? {
         // 0) 账单详情里的「商品 / 商品名称」优先于「商户全称」作为备注。
         findProductField(lines, rules)?.let { return it }
+
+        // 0.5) 微信转账付款成功页：金额上方是「待[对方昵称]确认收款」，昵称就是收款方。
+        //      句式前缀/动作词/忽略昵称统一从远程 JSON 的 transferConfirm 读取。
+        val pendingConfirmRegex = pendingConfirmMerchantRegex(rules)
+        if (pendingConfirmRegex != null) {
+            for (line in lines) {
+                val compact = line.replace(WHITESPACE, "")
+                val m = pendingConfirmRegex.find(compact) ?: continue
+                val name = m.groupValues[1]
+                if (name in rules.transferConfirm.ignoreNames) continue
+                cleanMerchant(name, rules)?.let { return it }
+            }
+        }
 
         // 1) 「收款方：XX」这类带冒号的同行写法
         val inlineRegex = merchantLabelsRegex(rules, loose = false)

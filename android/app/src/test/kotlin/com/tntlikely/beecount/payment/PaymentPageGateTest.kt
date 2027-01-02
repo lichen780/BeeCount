@@ -138,4 +138,16 @@ class PaymentPageGateTest {
         )
         assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
     }
+
+    @Test
+    fun wechatRemittanceResultPage_isAllowed() {
+        val decision = evalWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.plugin.remittance.ui.RemittanceResultUI",
+                nodeCount = 1,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
+    }
 }

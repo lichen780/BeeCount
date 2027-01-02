@@ -46,6 +46,13 @@ data class PaymentOcrGuardRules(
     val strongBillHints: List<String> = emptyList(),
 )
 
+/** 微信转账付款成功页的待确认句式词表（云端配置：「待[昵称]确认收款」）。 */
+data class PaymentTransferConfirmRules(
+    val prefixWords: List<String> = emptyList(),
+    val actionWords: List<String> = emptyList(),
+    val ignoreNames: List<String> = emptyList(),
+)
+
 /** 微信 OCR 前的页面来源门禁线索词（类名 / viewId 片段，云端配置）。 */
 data class PaymentPageGateRules(
     val mediaClassHints: List<String> = emptyList(),
@@ -89,6 +96,7 @@ data class PaymentRules(
     val extraMerchantBadWords: List<String> = emptyList(),
     val ocrGuard: PaymentOcrGuardRules = PaymentOcrGuardRules(),
     val pageGate: PaymentPageGateRules = PaymentPageGateRules(),
+    val transferConfirm: PaymentTransferConfirmRules = PaymentTransferConfirmRules(),
 ) {
     val allAmountLabels: List<String>
         get() = (strongAmountLabels + otherAmountLabels).sortedByDescending { it.length }
@@ -130,6 +138,7 @@ data class PaymentRules(
             extraMerchantBadWords = emptyList(),
             ocrGuard = PaymentOcrGuardRules(),
             pageGate = PaymentPageGateRules(),
+            transferConfirm = PaymentTransferConfirmRules(),
         )
     }
 }

@@ -66,6 +66,7 @@ object PaymentRulesStore {
             rules.productFieldLabels.isNotEmpty() &&
             rules.ocrGuard.payPageHints.isNotEmpty() &&
             rules.pageGate.payHints.isNotEmpty() &&
+            rules.transferConfirm.actionWords.isNotEmpty() &&
             rules.primaryAmountLabels.isNotEmpty()
 
     fun url(context: Context): String =
@@ -251,6 +252,12 @@ object PaymentRulesStore {
             payPageHints = stringList(guardObj?.optJSONArray("payPageHints")) ?: emptyList(),
             strongBillHints = stringList(guardObj?.optJSONArray("strongBillHints")) ?: emptyList(),
         )
+        val transferObj = obj.optJSONObject("transferConfirm")
+        val transferConfirm = PaymentTransferConfirmRules(
+            prefixWords = stringList(transferObj?.optJSONArray("prefixWords")) ?: emptyList(),
+            actionWords = stringList(transferObj?.optJSONArray("actionWords")) ?: emptyList(),
+            ignoreNames = stringList(transferObj?.optJSONArray("ignoreNames")) ?: emptyList(),
+        )
         val gateObj = obj.optJSONObject("wechatPageGate")
         val pageGate = PaymentPageGateRules(
             mediaClassHints = stringList(gateObj?.optJSONArray("mediaClassHints")) ?: emptyList(),
@@ -293,6 +300,7 @@ object PaymentRulesStore {
             extraMerchantBadWords = extraMerchantBadWords,
             ocrGuard = ocrGuard,
             pageGate = pageGate,
+            transferConfirm = transferConfirm,
         )
     }
 

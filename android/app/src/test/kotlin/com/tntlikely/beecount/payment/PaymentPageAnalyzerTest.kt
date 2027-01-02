@@ -287,4 +287,14 @@ class PaymentPageAnalyzerTest {
         assertTrue(c.merchant != "商户全称")
         assertTrue(c.merchant != "商品")
     }
+
+    @Test
+    fun wechatTransferPendingConfirm_extractsRecipientNickname() {
+        // 微信转账付款成功页：支付成功 / 待[昵称]确认收款 / ¥1.00 / 完成。
+        val lines = listOf("支付成功", "待示例好友确认收款", "¥1.00", "完成")
+        val c = PaymentPageAnalyzer.analyze("com.tencent.mm", lines, rules)
+        assertNotNull(c)
+        assertEquals(1.00, c!!.amount, 0.001)
+        assertEquals("示例好友", c.merchant)
+    }
 }
