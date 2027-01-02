@@ -663,7 +663,9 @@ object PaymentPageAnalyzer {
     private fun isPaymentListPage(lines: List<String>, rules: PaymentRules, listTitles: List<String>): Boolean {
         val markerHits = lines.count { matchSuccessMarker(it, rules) != null }
         if (markerHits >= 2) return true
-        val detailLinkHits = lines.count { line -> line.contains("查看详情") }
+        val detailLinkHits = lines.count { line ->
+            rules.listPageDetailLabels.any { label -> line.contains(label) }
+        }
         if (markerHits >= 1 && detailLinkHits >= 2) return true
         val hasListTitle = lines.any { line -> listTitles.any { line.contains(it) } }
         return markerHits >= 1 && hasListTitle
@@ -675,7 +677,8 @@ object PaymentPageAnalyzer {
         val compact = lines.joinToString("").filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
         if (compact.isBlank()) return false
         if (rules.internalTransferStrong.any { compact.contains(it) }) return true
-        return "提现" in compact && rules.internalTransferReceiptFields.any { compact.contains(it) }
+        return rules.internalTransferWords.any { compact.contains(it) } &&
+            rules.internalTransferReceiptFields.any { compact.contains(it) }
     }
 
     /**
@@ -778,7 +781,7 @@ object PaymentPageAnalyzer {
         val merchant = upMerchant
             ?: findMerchant(packageName, app.label, lines, amountHit.index, 0, rules)
                 ?.takeIf { !isUiNoise(it, rules) && !it.contains(app.label) }
-        val method = findLabeledValue(lines, listOf("付款方式", "支付方式", "扣款方式"))
+        val method = findLabeledValue(lines, rules.paymentMethodLabels)
         if (merchant == null && method == null) return null
         return PaymentPending(
             packageName = packageName,
@@ -954,7 +957,7 @@ object PaymentPageAnalyzer {
                 if (raw.any { it.isDigit() }) continue
                 val candidate = cleanMerchant(raw, rules) ?: continue
                 if (isUiNoise(candidate, rules) || candidate.contains(appLabel)) continue
-                val score = merchantNameScore(candidate)
+                val score = merchantNameScore(candidate, rules)
                 if (score >= 3) return candidate
                 if (score > fallbackScore) {
                     fallbackBest = candidate
@@ -981,10 +984,9 @@ object PaymentPageAnalyzer {
         return fallbackBest
     }
 
-    private fun merchantNameScore(name: String): Int {
+    private fun merchantNameScore(name: String, rules: PaymentRules): Int {
         var score = if (name.length >= 4) 1 else 0
-        val strong = listOf("店", "公司", "超市", "商场", "餐厅", "饭店", "餐饮", "药房", "药店", "医院", "学校", "银行", "营业厅")
-        if (strong.any { name.contains(it) }) score += 3
+        if (rules.merchantNameStrongWords.any { name.contains(it) }) score += 3
         return score
     }
 

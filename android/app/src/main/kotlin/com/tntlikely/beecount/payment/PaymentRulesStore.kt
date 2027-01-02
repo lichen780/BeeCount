@@ -30,6 +30,8 @@ object PaymentRulesStore {
     private const val REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000L
     private const val INITIAL_RETRY_MS = 5 * 60 * 1000L
     private const val MAX_BODY_BYTES = 512 * 1024
+    /** 低于该版本的旧缓存视为无效：v19 起识别策略与通知解析词表全部迁移到远程 JSON。 */
+    private const val MIN_RULES_VERSION = 19
 
     /** 默认云端规则地址：可由构建环境变量 PAYMENT_RULES_URL 覆盖，也可在 App 内随时修改，无需重新构建。 */
     val DEFAULT_RULES_URL: String = BuildConfig.PAYMENT_RULES_URL
@@ -59,7 +61,7 @@ object PaymentRulesStore {
 
     /** 旧缓存（没有新版远程词表的规则）视为无效，触发重新拉取，避免升级后识别词表为空。 */
     private fun hasExtendedFields(rules: PaymentRules): Boolean =
-        rules.version > 0 &&
+        rules.version >= MIN_RULES_VERSION &&
             rules.entryCues.isNotEmpty() &&
             rules.uiNoise.isNotEmpty() &&
             rules.pageTimeLabels.isNotEmpty() &&
@@ -67,7 +69,17 @@ object PaymentRulesStore {
             rules.ocrGuard.payPageHints.isNotEmpty() &&
             rules.pageGate.payHints.isNotEmpty() &&
             rules.transferConfirm.actionWords.isNotEmpty() &&
-            rules.primaryAmountLabels.isNotEmpty()
+            rules.primaryAmountLabels.isNotEmpty() &&
+            rules.recognitionPolicy.ocrFirstPackages.isNotEmpty() &&
+            rules.notification.successCues.isNotEmpty() &&
+            rules.notification.rejectCues.isNotEmpty() &&
+            rules.notification.marketingCues.isNotEmpty() &&
+            rules.notification.amountLabels.isNotEmpty() &&
+            rules.notification.merchantLabels.isNotEmpty() &&
+            rules.paymentMethodLabels.isNotEmpty() &&
+            rules.merchantNameStrongWords.isNotEmpty() &&
+            rules.listPageDetailLabels.isNotEmpty() &&
+            rules.internalTransferWords.isNotEmpty()
 
     fun url(context: Context): String =
         prefs(context).getString(KEY_RULES_URL, null)?.trim().orEmpty()
@@ -267,6 +279,32 @@ object PaymentRulesStore {
             webViewClassHints = stringList(gateObj?.optJSONArray("webViewClassHints")) ?: emptyList(),
             payHints = stringList(gateObj?.optJSONArray("payHints")) ?: emptyList(),
         )
+        val policyObj = obj.optJSONObject("recognitionPolicy")
+        val recognitionPolicy = PaymentRecognitionRules(
+            ocrFirstPackages = stringList(policyObj?.optJSONArray("ocrFirstPackages")) ?: emptyList(),
+            ocrFallbackWhenNodesEmptyPackages = stringList(policyObj?.optJSONArray("ocrFallbackWhenNodesEmptyPackages")) ?: emptyList(),
+            ocrFallbackOnNodeMissPackages = stringList(policyObj?.optJSONArray("ocrFallbackOnNodeMissPackages")) ?: emptyList(),
+            ocrImmediatelyWhenNodesEmptyPackages = stringList(policyObj?.optJSONArray("ocrImmediatelyWhenNodesEmptyPackages")) ?: emptyList(),
+        )
+        val notificationObj = obj.optJSONObject("notificationRules")
+        val notification = PaymentNotificationRules(
+            rejectCues = stringList(notificationObj?.optJSONArray("rejectCues")) ?: emptyList(),
+            successCues = stringList(notificationObj?.optJSONArray("successCues")) ?: emptyList(),
+            marketingCues = stringList(notificationObj?.optJSONArray("marketingCues")) ?: emptyList(),
+            definitiveSuccessCues = stringList(notificationObj?.optJSONArray("definitiveSuccessCues")) ?: emptyList(),
+            noiseAmountWords = stringList(notificationObj?.optJSONArray("noiseAmountWords")) ?: emptyList(),
+            uiNoise = stringList(notificationObj?.optJSONArray("uiNoise")) ?: emptyList(),
+            genericMerchants = stringList(notificationObj?.optJSONArray("genericMerchants")) ?: emptyList(),
+            amountLabels = stringList(notificationObj?.optJSONArray("amountLabels")) ?: emptyList(),
+            originalLabels = stringList(notificationObj?.optJSONArray("originalLabels")) ?: emptyList(),
+            discountLabels = stringList(notificationObj?.optJSONArray("discountLabels")) ?: emptyList(),
+            merchantLabels = stringList(notificationObj?.optJSONArray("merchantLabels")) ?: emptyList(),
+            tradeNoLabels = stringList(notificationObj?.optJSONArray("tradeNoLabels")) ?: emptyList(),
+        )
+        val paymentMethodLabels = stringList(obj.optJSONArray("paymentMethodLabels")) ?: emptyList()
+        val merchantNameStrongWords = stringList(obj.optJSONArray("merchantNameStrongWords")) ?: emptyList()
+        val listPageDetailLabels = stringList(obj.optJSONArray("listPageDetailLabels")) ?: emptyList()
+        val internalTransferWords = stringList(obj.optJSONArray("internalTransferWords")) ?: emptyList()
 
         return PaymentRules(
             version = version,
@@ -301,6 +339,12 @@ object PaymentRulesStore {
             ocrGuard = ocrGuard,
             pageGate = pageGate,
             transferConfirm = transferConfirm,
+            recognitionPolicy = recognitionPolicy,
+            notification = notification,
+            paymentMethodLabels = paymentMethodLabels,
+            merchantNameStrongWords = merchantNameStrongWords,
+            listPageDetailLabels = listPageDetailLabels,
+            internalTransferWords = internalTransferWords,
         )
     }
 

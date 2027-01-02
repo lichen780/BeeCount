@@ -35,6 +35,19 @@ class PaymentNotificationParserTest {
     }
 
     @Test
+    fun alipayExpenseNotificationWithMarketingSuffix_isParsed() {
+        // 真机日志：淘宝闪购走支付宝收银台，通知正文末尾带「点击领5元流量红包」营销文案。
+        val c = PaymentNotificationParser.parse(
+            "com.eg.android.AlipayGphone",
+            "交易提醒",
+            "你有一笔12.90元的支出，点击领5元流量红包。",
+            rules,
+        )
+        assertNotNull(c)
+        assertEquals(12.90, c!!.amount, 0.001)
+    }
+
+    @Test
     fun balanceAndDiscountAreNotTreatedAsPaidAmount() {
         val c = PaymentNotificationParser.parse(
             "com.eg.android.AlipayGphone",
@@ -75,5 +88,5 @@ object PaymentPageAnalyzerTestRules {
         tradeNoLabels = listOf("交易单号"),
         categoryRules = emptyList(),
         timeCategoryRules = emptyList(),
-    )
+    ).withTestExtras()
 }

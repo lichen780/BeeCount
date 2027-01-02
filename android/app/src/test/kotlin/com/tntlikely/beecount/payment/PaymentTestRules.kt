@@ -49,6 +49,54 @@ object PaymentTestRules {
         "消费券", "代金券", "优惠券", "满减券", "红包", "神券", "立减金", "现金奖励", "福利", "抽奖"
     )
 
+
+    val recognitionRules = PaymentRecognitionRules(
+        ocrFirstPackages = listOf("com.tencent.mm"),
+        ocrFallbackWhenNodesEmptyPackages = listOf("com.tencent.mm", "com.eg.android.AlipayGphone", "com.taobao.taobao"),
+        ocrFallbackOnNodeMissPackages = listOf("com.eg.android.AlipayGphone"),
+        ocrImmediatelyWhenNodesEmptyPackages = listOf("com.taobao.taobao"),
+    )
+
+    val notificationRules = PaymentNotificationRules(
+        rejectCues = listOf(
+            "待支付", "待付款", "未支付", "尚未支付", "支付失败", "付款失败", "扣款失败",
+            "交易失败", "交易关闭", "订单关闭", "已取消", "支付超时", "验证码", "校验码",
+            "登录", "注册", "绑定", "还款提醒", "待还", "应还", "账单日", "还款日",
+            "待领取", "领取", "抽奖", "中奖", "优惠券", "立减券", "积分",
+            "收到红包", "红包到账", "红包已到账", "拆红包", "开红包",
+            "退款", "退回", "收款成功", "收款到账", "已收款", "已收钱", "到账", "入账",
+            "收入", "转入", "转出", "提现", "充值", "零钱通", "余额宝", "自动续费提醒",
+            "预约", "订阅", "开通", "续费", "免密支付开通"
+        ),
+        successCues = listOf(
+            "支付成功", "付款成功", "扣款成功", "消费成功", "交易成功", "支付完成",
+            "付款完成", "成功付款", "已支付", "已付款", "已扣款"
+        ),
+        marketingCues = listOf(
+            "最高可得", "最高得", "最高立减", "最高减", "立即抢", "去参与", "去领取",
+            "点击领取", "开通会员", "省钱卡", "限时"
+        ),
+        definitiveSuccessCues = listOf("已支付", "已付款", "已扣款"),
+        noiseAmountWords = listOf(
+            "余额", "可用", "额度", "优惠", "立减", "原价", "红包", "积分", "券",
+            "抵扣", "已省", "节省", "满减", "返现", "奖励", "手续费", "运费", "配送费"
+        ),
+        uiNoise = listOf(
+            "支付成功", "付款成功", "交易成功", "已支付", "微信支付", "支付宝", "云闪付",
+            "收银台", "确认付款", "立即支付", "完成", "返回", "关闭", "查看详情",
+            "查看账单", "点击查看", "详情", "通知", "消息", "提醒"
+        ),
+        genericMerchants = listOf("微信支付", "支付宝", "云闪付", "未知商户", "支付", "消费", "商家"),
+        amountLabels = listOf(
+            "实付金额", "实付", "实际支付", "实际付款", "支付金额", "付款金额",
+            "交易金额", "扣款金额", "消费金额", "支出金额"
+        ),
+        originalLabels = listOf("原价", "商品原价", "订单金额", "门市价"),
+        discountLabels = listOf("已优惠", "优惠", "立减", "减免", "抵扣", "红包"),
+        merchantLabels = listOf("商户全称", "商户名称", "商家名称", "收款方", "收款商户", "交易对方", "商户", "商家"),
+        tradeNoLabels = listOf("交易单号", "订单编号", "订单号", "交易号", "流水号"),
+    )
+
     val transferConfirm = PaymentTransferConfirmRules(
         prefixWords = listOf("等待", "待"),
         actionWords = listOf("确认收款", "确认收钱", "收款"),
@@ -83,7 +131,7 @@ object PaymentTestRules {
         chatIdHints = listOf("chat_input", "input_edit", "voice_input", "chat_input_area", "chatting", "chat_footer"),
         chatClassHints = listOf("chatting", "chatui", "conversation", "chatroom"),
         webViewClassHints = listOf("mmwebview", "webviewui", "appbrand"),
-        payHints = listOf("wallet", "wxpaysdk", "wxpay", "wechatpay", "payment", "pay_", "_pay", "bill", "receipt", "trade", "order", "remittance", "transfer"),
+        payHints = listOf("wallet", "wxpaysdk", "wxpay", "wechatpay", "payment", "pay_", "_pay", "bill", "receipt", "trade", "order", "remittance", "transfer", "uipagefragmentactivity"),
     )
 }
 
@@ -105,4 +153,10 @@ fun PaymentRules.withTestExtras(): PaymentRules = copy(
     ocrGuard = PaymentTestRules.guardRules,
     pageGate = PaymentTestRules.gateRules,
     transferConfirm = PaymentTestRules.transferConfirm,
+    recognitionPolicy = PaymentTestRules.recognitionRules,
+    notification = PaymentTestRules.notificationRules,
+    paymentMethodLabels = listOf("付款方式", "支付方式", "扣款方式"),
+    merchantNameStrongWords = listOf("店", "公司", "超市", "商场", "餐厅", "饭店", "餐饮", "药房", "药店", "医院", "学校", "银行", "营业厅"),
+    listPageDetailLabels = listOf("查看详情"),
+    internalTransferWords = listOf("提现"),
 )

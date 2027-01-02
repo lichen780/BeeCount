@@ -63,6 +63,31 @@ data class PaymentPageGateRules(
     val payHints: List<String> = emptyList(),
 )
 
+
+/** 各 App 的识屏来源策略（OCR 优先 / 节点为空兜底 / 节点未命中兜底 / 空节点立即 OCR），全部由云端 JSON 配置。 */
+data class PaymentRecognitionRules(
+    val ocrFirstPackages: List<String> = emptyList(),
+    val ocrFallbackWhenNodesEmptyPackages: List<String> = emptyList(),
+    val ocrFallbackOnNodeMissPackages: List<String> = emptyList(),
+    val ocrImmediatelyWhenNodesEmptyPackages: List<String> = emptyList(),
+)
+
+/** 支付通知解析词表（拒收线索、成功线索、营销线索、金额/商户标签、噪声词等），由云端 JSON 配置。 */
+data class PaymentNotificationRules(
+    val rejectCues: List<String> = emptyList(),
+    val successCues: List<String> = emptyList(),
+    val marketingCues: List<String> = emptyList(),
+    val definitiveSuccessCues: List<String> = emptyList(),
+    val noiseAmountWords: List<String> = emptyList(),
+    val uiNoise: List<String> = emptyList(),
+    val genericMerchants: List<String> = emptyList(),
+    val amountLabels: List<String> = emptyList(),
+    val originalLabels: List<String> = emptyList(),
+    val discountLabels: List<String> = emptyList(),
+    val merchantLabels: List<String> = emptyList(),
+    val tradeNoLabels: List<String> = emptyList(),
+)
+
 data class PaymentRules(
     val version: Int,
     val successMarkers: List<String>,
@@ -97,6 +122,12 @@ data class PaymentRules(
     val ocrGuard: PaymentOcrGuardRules = PaymentOcrGuardRules(),
     val pageGate: PaymentPageGateRules = PaymentPageGateRules(),
     val transferConfirm: PaymentTransferConfirmRules = PaymentTransferConfirmRules(),
+    val recognitionPolicy: PaymentRecognitionRules = PaymentRecognitionRules(),
+    val notification: PaymentNotificationRules = PaymentNotificationRules(),
+    val paymentMethodLabels: List<String> = emptyList(),
+    val merchantNameStrongWords: List<String> = emptyList(),
+    val listPageDetailLabels: List<String> = emptyList(),
+    val internalTransferWords: List<String> = emptyList(),
 ) {
     val allAmountLabels: List<String>
         get() = (strongAmountLabels + otherAmountLabels).sortedByDescending { it.length }
@@ -139,6 +170,12 @@ data class PaymentRules(
             ocrGuard = PaymentOcrGuardRules(),
             pageGate = PaymentPageGateRules(),
             transferConfirm = PaymentTransferConfirmRules(),
+            recognitionPolicy = PaymentRecognitionRules(),
+            notification = PaymentNotificationRules(),
+            paymentMethodLabels = emptyList(),
+            merchantNameStrongWords = emptyList(),
+            listPageDetailLabels = emptyList(),
+            internalTransferWords = emptyList(),
         )
     }
 }

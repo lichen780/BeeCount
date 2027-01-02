@@ -575,11 +575,12 @@ open class PaymentWatchService : AccessibilityService() {
             dlog("跳过", "[$pkg/$eventTypeName] 屏幕未点亮或已锁屏，不做识别")
             return
         }
+        val recognitionRules = PaymentRulesStore.current(this).recognitionPolicy
         // 快记面板还开着时不重复弹窗/截图（否则 OCR 会把面板自身的文字也截进去）；
         // 但节点识别类 App（如支付宝）页面会先出原金额、再异步刷新优惠后的实付金额，
         // 面板已显示时继续读取节点，金额/优惠更新后在原面板上自动刷新，避免先记 1.9 再关掉重弹 1.4。
         if (quickOverlay?.isShowing == true) {
-            if (quickOverlayPkg == pkg && !PaymentRecognitionPolicy.ocrFirst(pkg)) {
+            if (quickOverlayPkg == pkg && !PaymentRecognitionPolicy.ocrFirst(pkg, recognitionRules)) {
                 refreshShownOverlayFromNodes(pkg, eventClassName)
             }
             return
@@ -588,7 +589,7 @@ open class PaymentWatchService : AccessibilityService() {
 
         // 微信 8.0.81+ 会清空无障碍节点，只能直接截图 OCR；
         // 支付宝可以正常读取无障碍节点，不能跳过节点直接截图，只有节点读取失败时才回退 OCR。
-        if (PaymentRecognitionPolicy.ocrFirst(pkg)) {
+        if (PaymentRecognitionPolicy.ocrFirst(pkg, recognitionRules)) {
             if (pkg == WECHAT_PACKAGE) {
                 // 微信内容变化事件非常频繁（聊天动画、视频播放进度等），只在页面切换时做一次主 OCR，
                 // 再由 scheduleWeChatOcrRetry 做一次短延迟补拍，避免视频播放期间反复截图。
@@ -634,6 +635,15 @@ open class PaymentWatchService : AccessibilityService() {
         val collectedNodes = collectTexts(pkg, eventClassName)
         val lines = collectedNodes.texts
         if (lines.isEmpty()) {
+            if (PaymentRecognitionPolicy.ocrImmediatelyWhenNodesEmpty(pkg, recognitionRules)) {
+                retryCounts.remove(pkg)
+                dlog(
+                    "页面",
+                    "[$pkg/$eventTypeName] 页面无文字节点（淘宝纯图片/容器页），立即改用截图 OCR 兜底识别"
+                )
+                scheduleOcrCapture(pkg, eventTypeName, "淘宝节点为空兜底OCR")
+                return
+            }
             if (attempt < retryDelaysMs.size) {
                 // 页面刚切换时窗口树可能还没就绪（微信容器常见），延迟重试几次
                 val delay = retryDelaysMs[attempt]
@@ -650,8 +660,8 @@ open class PaymentWatchService : AccessibilityService() {
                 )
             } else {
                 retryCounts.remove(pkg)
-                if (PaymentRecognitionPolicy.ocrFallbackWhenNodesEmpty(pkg)) {
-                    val appName = if (pkg == WECHAT_PACKAGE) "微信" else "支付宝"
+                if (PaymentRecognitionPolicy.ocrFallbackWhenNodesEmpty(pkg, recognitionRules)) {
+                    val appName = PaymentWatchApps.find(pkg)?.label ?: pkg
                     dlog(
                         "页面",
                         "[$pkg/$eventTypeName] 重试 ${retryDelaysMs.size} 次仍无文字节点" +
@@ -694,7 +704,7 @@ open class PaymentWatchService : AccessibilityService() {
             eventTypeName,
             lines,
             "节点",
-            allowOcrFallback = PaymentRecognitionPolicy.ocrFallbackOnNodeMiss(pkg),
+            allowOcrFallback = PaymentRecognitionPolicy.ocrFallbackOnNodeMiss(pkg, recognitionRules),
         )
     }
 

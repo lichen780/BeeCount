@@ -150,4 +150,17 @@ class PaymentPageGateTest {
         )
         assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
     }
+
+    @Test
+    fun wechatTransferSuccessContainer_isAllowed() {
+        // 真机日志：微信转账付款成功后结果页窗口类为 com.tencent.mm.framework.app.UIPageFragmentActivity。
+        val decision = evalWeChat(
+            PaymentPageStructure(
+                packageName = PaymentRecognitionPolicy.WECHAT_PACKAGE,
+                eventClassName = "com.tencent.mm.framework.app.UIPageFragmentActivity",
+                nodeCount = 1,
+            ),
+        )
+        assertEquals(PaymentPageGateDecision.ALLOW_PAYMENT, decision)
+    }
 }
